@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.0 — Unreleased
+
+### Added
+- **Voice notes for Claude and ChatGPT.** `send_voice_note` speaks text as a WhatsApp voice note, with a proper waveform, using a voice on your own computer: the natural **Piper** voice (one-time **Enable Voice.command**, 63 MB, checksum-pinned) or the system voice (macOS `say`, Windows speech, espeak-ng). Nothing goes to a cloud voice service. Slow, normal or fast; long text becomes several notes. By default a short "🤖 AI-generated voice note" line is sent first so people know it is not your own voice, and at most 10 AI voice notes go to one chat per hour. `list_voices` lists the voices.
+- **Transcribe voice notes.** `transcribe_voice_note` turns an incoming voice note into text locally (the Whisper setup from *Enable Media Analysis*) and keeps the text under the voice note, where `get_messages` and the dashboard show it. Optional **auto-transcribe** does it for every new incoming voice note.
+- **Calls you can see and decline.** `list_calls` lists calls (incoming, missed, declined, answered on another device); `decline_call` declines a call that is ringing and can text the caller. Optional **auto-decline** declines incoming one-to-one calls and texts the caller (at most once per 10 minutes each).
+- `voice_settings` (and a **Voice settings** panel in the dashboard) controls all of this. Everything that acts on its own is off until you turn it on. 60 tools.
+- **Dashboard:** 🎙 *Voice note (spoken by AI)* in the paperclip menu, **Transcribe** on incoming voice notes, transcripts under them, **Decline** on a ringing call. Practice mode has a working voice too.
+- Not possible from a linked device, so not included: placing or answering calls and live call audio (WhatsApp doesn't allow it; faking it risks a ban). Voice notes are the supported way to talk.
+
+### Fixed
+- A profile-photo notice from someone who isn't in your contacts no longer creates a bogus contact row. For unsaved people WhatsApp sends a privacy hash, and Baileys reports an ID that isn't the contact.
+
+### Changed
+- README: step-by-step quick start and a Connect ChatGPT section.
+- Tests no longer hang on Windows when a folder is still open; CI jobs have time limits.
+
 ## 1.4.0 — 2026-11-22
 
 ### Added

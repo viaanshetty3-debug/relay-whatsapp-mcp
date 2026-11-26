@@ -8,12 +8,16 @@ import pino from 'pino';
 import { hasLinkedCredentials } from './session-state.js';
 import { useEncryptedAuthState, sealAuthFolder, readAuthFile } from './vault.js';
 import { mediaInfo, MEDIA_KINDS, MEDIA_LIMIT } from './media.js';
+import { voiceSettings } from './voice-settings.js';
 
 // ----- call logs -----
 // WhatsApp reports calls three ways: live call events on this linked device, "missed call" notices,
 // and call-log entries inside chats. Relay keeps one entry per call in the chat, like WhatsApp does.
 const MISSED_STUBS={40:{video:false},41:{video:true},45:{video:false,group:true},46:{video:true,group:true}};
 const OUTCOMES=['answered','missed','failed','declined','answered on another device','ongoing','silenced (Do Not Disturb)','silenced (unknown caller)'];
+// A profile-photo notice carries only {id, imgUrl}. For unsaved contacts WhatsApp sends a privacy hash instead of the contact,
+// and Baileys then reports an ID that is not the contact (it can even be your own number). Don't create a contact row from it.
+export function isPhotoNoticeForUnknown(raw,existing) {return !existing&&Object.keys(raw).every(k=>k==='id'||k==='imgUrl');}
 export function callText({video,direction,outcome,durationSecs,group}) {
   const what=`${group?'group ':''}${video?'video':'voice'} call`;
   const length=durationSecs>0?(durationSecs>=60?`${Math.floor(durationSecs/60)} min ${durationSecs%60} s`:`${durationSecs} s`):'';
@@ -118,7 +122,10 @@ export class WhatsApp extends EventEmitter {
       on('messages.upsert',({messages,type})=>{for(const m of messages)this.ingest(m,type==='notify');});
       for(const type of ['chats.upsert','chats.update','contacts.upsert','contacts.update'])on(type,items=>{
         for(const raw of items){
-          if(type.startsWith('contacts')){this.noteContact(raw);if(this.permitted(raw.id))this.store.put('contacts',raw);continue;}
+          if(type.startsWith('contacts')){
+            // A profile-photo notice can arrive with an ID that is not a contact (a privacy hash, or your own number). Don't invent a contact from it.
+            if(isPhotoNoticeForUnknown(raw,this.store.getRow('contacts',raw.id)))continue;
+            this.noteContact(raw);if(this.permitted(raw.id))this.store.put('contacts',raw);continue;}
           const item={...raw,id:this.canonical(raw.id)};if(this.permitted(item.id))this.store.put('chats',item);
         }
         this.store.event(type,null,{count:items.length});
@@ -226,6 +233,7 @@ export class WhatsApp extends EventEmitter {
     const oldChat=this.store.getChat(chat);
     this.store.put('chats',{id:chat,...(!oldChat?.conversationTimestamp || timestamp>=Number(oldChat.conversationTimestamp)?{conversationTimestamp:timestamp,preview:text}:{}),...(!m.key.fromMe&&m.pushName&&!chat.endsWith('@g.us')&&!oldChat?.name?{name:m.pushName}:{})});
     if(live&&fresh)this.store.event('message',chat,{...value,raw:undefined});
+    if(live&&fresh&&!value.fromMe&&media?.voiceNote)this.emit('voice-note',{chat,id});
   }
   // Decrypts an encrypted edit ("Message Edit"): key = HKDF(original messageSecret, id + original author
   // + editor + "Message Edit"), AES-256-GCM. Returns the inner message (a protocolMessage edit) or null.
@@ -275,8 +283,8 @@ export class WhatsApp extends EventEmitter {
     this.learnLid(c.from,c.callerPn);
     const chat=this.canonical(c.isGroup&&c.groupJid?c.groupJid:(c.callerPn || c.chatId || c.from)),at=Math.floor(new Date(c.date).getTime()/1000) || Math.floor(Date.now()/1000);
     const live=this._calls || (this._calls=new Map()),state=live.get(c.id) || {};
-    const base={video:!!c.isVideo,group:!!c.isGroup,direction:'incoming'};
-    if(c.status==='offer' || c.status==='ringing'){live.set(c.id,{...state,start:at});return this.storeCall(chat,c.id,at,{...base,outcome:'ringing'},true);}
+    const base={video:!!c.isVideo,group:!!c.isGroup,direction:'incoming',callFrom:c.from};
+    if(c.status==='offer' || c.status==='ringing'){live.set(c.id,{...state,start:at});this.storeCall(chat,c.id,at,{...base,outcome:'ringing'},true);if(!state.start)this.autoDecline(chat,c,base).catch(()=>{});return;}
     if(c.status==='accept'){live.set(c.id,{...state,accepted:at});return this.storeCall(chat,c.id,at,{...base,outcome:'answered'},true);}
     if(c.status==='reject'){live.delete(c.id);return this.storeCall(chat,c.id,at,{...base,outcome:'declined'},true);}
     if(c.status==='timeout'){live.delete(c.id);return this.storeCall(chat,c.id,at,{...base,outcome:'missed'},true);}
@@ -286,6 +294,15 @@ export class WhatsApp extends EventEmitter {
       const outcome=state.accepted?'answered':(this.store.getMessage(chat,c.id)?.call?.outcome==='ringing'?'missed':undefined);
       return this.storeCall(chat,c.id,at,{...base,...(outcome?{outcome}:{}),...(durationSecs?{durationSecs}:{})},true);
     }
+  }
+  // Optional (off by default): decline a ringing one-to-one call and text the caller once in a while, so a call doesn't go unanswered.
+  async autoDecline(chat,c,base) {
+    const settings=voiceSettings(this.store);
+    if(!settings.autoDecline||base.group||chat.endsWith('@g.us')||!this.sock?.rejectCall||this.state!=='connected')return;
+    await this.sock.rejectCall(c.id,c.from);
+    this.storeCall(chat,c.id,Math.floor(Date.now()/1000),{...base,outcome:'declined'},true);
+    const key='auto-decline:'+chat,last=Number(this.store.kv(key)||0),now=Date.now();
+    if(now-last>600000){this.store.kv(key,now);await this.send(chat,{text:settings.autoDeclineMessage});} // one text per caller per 10 minutes
   }
   connected() { if(this.state!=='connected' || !this.sock)throw new Error('WhatsApp is not connected. Pair it in the dashboard first.');return this.sock; }
   // Remembers who got and who read one of your messages, for "Info" in the dashboard.

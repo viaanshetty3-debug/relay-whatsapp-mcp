@@ -6,7 +6,7 @@ export class DemoWhatsApp extends EventEmitter {
   constructor(store,config) {
     super();this.store=store;this.config=config;this.unlinked=Boolean(config.demoUnlinked);this.linked=!this.unlinked;this.state=this.unlinked?'disconnected':'connected';this.qr=null;
     this.ids=['15550100001@s.whatsapp.net','120363000001@g.us','15550100002@s.whatsapp.net'];
-    this.sock={user:{id:'15550000000@s.whatsapp.net'},readMessages:async()=>{},sendPresenceUpdate:async()=>{},presenceSubscribe:async()=>{},chatModify:async()=>{},groupMetadata:async id=>({id,subject:'Weekend crew',desc:'Plans for the weekend',participants:[{id:this.ids[0],admin:'admin'},{id:this.ids[2]}]}),groupUpdateSubject:async()=>{},groupUpdateDescription:async()=>{}};
+    this.sock={user:{id:'15550000000@s.whatsapp.net'},readMessages:async()=>{},sendPresenceUpdate:async()=>{},presenceSubscribe:async()=>{},chatModify:async()=>{},rejectCall:async()=>{},groupMetadata:async id=>({id,subject:'Weekend crew',desc:'Plans for the weekend',participants:[{id:this.ids[0],admin:'admin'},{id:this.ids[2]}]}),groupUpdateSubject:async()=>{},groupUpdateDescription:async()=>{}};
     const group=()=>({id:this.ids[1],subject:'Weekend crew',participants:[{id:this.ids[0]},{id:this.ids[2]},{id:this.sock.user.id}]});
     Object.assign(this.sock,{fetchStatus:async()=>[{status:{status:'Practice mode: this is a sample About text',setAt:new Date()}}],profilePictureUrl:async()=>undefined,getBusinessProfile:async()=>undefined,
       fetchBlocklist:async()=>this.blocked?[...this.blocked]:[],updateBlockStatus:async(j,action)=>{this.blocked??=new Set();action==='block'?this.blocked.add(j):this.blocked.delete(j);},
@@ -34,9 +34,10 @@ export class DemoWhatsApp extends EventEmitter {
   async send(chat,content) {
     this.connected();
     if(content.edit||content.delete||content.react||content.pin||'disappearingMessagesInChat' in content)return {chat,id:randomUUID(),status:'demo_submitted'};
-    const m=this.insert(chat,content.text || content.caption || content.poll?.name || (content.event&&'📅 '+content.event.name) || (content.contacts&&'👤 '+content.contacts.displayName) || '[attachment]',true);
+    const m=this.insert(chat,content.text || content.caption || content.poll?.name || (content.audio&&(content.ptt?'🎙 Voice note':'🎵 Audio')) || (content.event&&'📅 '+content.event.name) || (content.contacts&&'👤 '+content.contacts.displayName) || '[attachment]',true);
     this.store.put('chats',{id:chat,preview:m.text,conversationTimestamp:m.timestamp});return {id:m.id,chat,key:m.key,status:'demo_submitted'};
   }
+  storeCall(chat,id,timestamp,info){const old=this.store.getMessage(chat,id);if(old)this.store.message({...old,call:{...old.call,...info},text:'📞 Incoming voice call · '+(info.outcome||'ended')});}
   async download(){throw new Error('The demo does not contain downloadable media');}
   async pair(){return {code:'DEMO-ONLY'};}
   async start(){

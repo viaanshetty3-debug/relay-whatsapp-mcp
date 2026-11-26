@@ -4,6 +4,8 @@ import { publicMessage, mediaInfo, mediaThumbnail, mediaToolResult,MEDIA_LIMIT,I
 import { MediaFiles } from './media-files.js';
 import { toSeconds } from './store.js';
 import { MediaAnalysis } from './media-analysis.js';
+import { Speech, MAX_SPEECH_TOTAL, SPEEDS, splitForSpeech } from './speech.js';
+import { voiceSettings, saveVoiceSettings, voiceBudget } from './voice-settings.js';
 const chat=z.string().min(3).max(150).describe('Exact WhatsApp chat JID from list_chats, or a phone number with country code');
 const id=z.string().min(1).max(200);
 const text=z.string().min(1).max(65000);
@@ -16,7 +18,23 @@ export function jid(value) {
   return value;
 }
 export class Bridge {
-  constructor(store,wa,config) {this.store=store;this.wa=wa;this.config=config;this.definitions=[];if(store&&config.dir){this.mediaFiles=new MediaFiles(config);this.analysis=new MediaAnalysis(config);}this.register();}
+  constructor(store,wa,config) {this.store=store;this.wa=wa;this.config=config;this.definitions=[];if(store&&config.dir){this.mediaFiles=new MediaFiles(config);this.analysis=new MediaAnalysis(config);this.speech=new Speech(config);}this.register();if(wa?.on&&this.analysis)wa.on('voice-note',m=>{this.autoTranscribe(m).catch(()=>{});});}
+  // Keeps a finished transcript under its voice note (so people and the AI see it in the chat without asking again).
+  async saveTranscript(chat,id,jobId) {
+    const result=await this.analysis.result(jobId,{limit:8000});
+    if(result.status!=='complete'||!result.text?.trim()||result.hasMore)return result;
+    const message=this.store.getMessage(chat,id);if(!message)return result;
+    const text=result.text.trim();
+    this.store.message({...message,transcript:{text,at:Math.floor(Date.now()/1000),language:result.language}});
+    this.store.event('transcript',chat,{id,text});return result;
+  }
+  // Optional (off by default): transcribe every new incoming voice note.
+  async autoTranscribe({chat,id}) {
+    if(!voiceSettings(this.store).autoTranscribe||!this.permitted(chat))return;
+    if(!(await this.analysis.capabilities()).transcription)return;
+    const job=this.analysis.submit({chat,id,mode:'transcribe',startSeconds:0},()=>this.requireFiles().prepare(this.wa,chat,id));
+    await this.analysis.get(job.jobId).promise;await this.saveTranscript(chat,id,job.jobId);
+  }
   requireFiles(){if(!this.mediaFiles)throw new Error('Media storage is not configured');return this.mediaFiles;}
   mediaFile(id){const entry=this.requireFiles().get(id);this.check(entry.chat);if(entry.type==='download')this.message(entry.chat,entry.messageId);return entry;}
   async downloadMedia(chat,id){return this.mediaFiles?this.mediaFiles.response(await this.mediaFiles.prepare(this.wa,chat,id)):this.wa.download(chat,id);}
@@ -132,7 +150,7 @@ export class Bridge {
       if(!media && !message.hasMedia)throw new Error('This message has no media attachment');
       return {...await this.downloadMedia(a.chat,a.id),chat:a.chat,id:a.id,caption:message.text,media,thumbnail:mediaThumbnail(message)};
     });
-    add('media_capabilities','Check installed local transcription, PDF extraction, video frame processing and local Ollama vision support. No paid API is required. Use this before requesting a fallback your client cannot interpret.',{},()=>this.analysis?this.analysis.capabilities():({ready:false,setup:'Enable Media Analysis.command'}));
+    add('media_capabilities','Check installed local transcription, PDF extraction, video frame processing, local Ollama vision support and the text-to-speech voice used by send_voice_note. No paid API is required. Use this before requesting a fallback your client cannot interpret.',{},async()=>({...(this.analysis?await this.analysis.capabilities():{ready:false,setup:'Enable Media Analysis.command'}),speech:this.speech?await this.speech.capabilities():{ready:false,setup:'Speech storage is not configured'}}));
     add('analyze_media','Choose a local fallback when your AI client cannot interpret an attachment. Starts an asynchronous job: auto selects transcription for audio, visual analysis plus transcript for video, description for images, or document text extraction. Choose cache to download a large attachment in the background without running a model, then transfer its fileId using read_media_chunk. Choose summarize to transcribe a voice note (or extract the text of a document or video) and get a short local summary plus the full text. Other modes: transcribe, frames, analyze, ocr, extract. Poll get_media_analysis. Sources up to 500 MB; no paid APIs.',{chat,id,mode:z.enum(['auto','transcribe','frames','analyze','ocr','extract','summarize','cache']).default('auto'),prompt:z.string().max(4000).optional(),language:z.string().regex(/^[a-z]{2,3}$/).optional(),startSeconds:z.number().finite().min(0).default(0),durationSeconds:z.number().finite().positive().optional(),maxFrames:z.number().int().min(1).max(12).default(6),pageStart:z.number().int().min(1).default(1),pageCount:z.number().int().min(1).max(50).default(10)},a=>{
       const message=this.message(a.chat,a.id);if(!mediaInfo(message)&&!message.hasMedia)throw new Error('This message has no attachment');
       if(!this.analysis)throw new Error('Local media analysis storage is not configured');
@@ -193,6 +211,46 @@ export class Bridge {
     add('add_to_group','Add one or more people to a group you administer.',{chat,participants:z.array(chat).min(1).max(256)},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');const list=people(a.participants);const r=await w.connected().groupParticipantsUpdate(a.chat,list,'add');return {group:a.chat,results:(r||[]).map(x=>({participant:x.jid||x.id,status:x.status}))};},{write:true});
     add('list_starred','List starred messages, newest first, in one chat or across all permitted chats.',{chat:chat.optional(),limit,offset},a=>s.messages({chat:a.chat,limit:100000}).filter(m=>m.starred&&!m.deleted&&this.permitted(m.chat)).slice(a.offset,a.offset+a.limit).map(clean));
     add('list_links','List links (web addresses) shared in a chat, newest first, like WhatsApp\'s "Links" tab.',{chat,limit,offset},a=>{const out=[];for(const m of s.messages({chat:a.chat,limit:100000})){if(m.deleted)continue;for(const url of String(m.text||'').match(/https?:\/\/[^\s<>"')]+/g)||[])out.push({url,messageId:m.id,timestamp:m.timestamp,fromMe:!!m.fromMe});}return out.slice(a.offset,a.offset+a.limit);});
+    // Voice: Relay is a linked device, so it cannot place or answer WhatsApp calls (no call audio). It can read
+    // and write voice notes instead, and see and decline calls.
+    add('send_voice_note','Speak text aloud as a WhatsApp voice note, using a text-to-speech voice on this computer (no cloud service, no account). Unless disclose is false, a short "AI-generated voice note" line is sent first so the person knows it is not the owner\'s own voice; turn that off only when the owner asked you to. Up to 6000 characters: longer text is split into several voice notes at sentence ends. Limited to a few voice notes per chat per hour (see voice_settings). Check media_capabilities (speech.ready) first. requestId prevents duplicate sends on retries.',{chat,text:z.string().min(1).max(MAX_SPEECH_TOTAL),voice:z.string().max(60).optional().describe('Optional voice name, such as Samantha (macOS) or en-us (espeak-ng); see list_voices'),speed:z.enum(SPEEDS).default('normal'),disclose:z.boolean().default(true),requestId:id.optional()},async a=>{
+      const key=a.requestId?'voice:'+a.requestId:null;
+      if(key){const old=s.kv(key);if(old){if(old.chat!==a.chat||old.text!==a.text)throw new Error('requestId already used with different content');if(old.result)return old.result;throw new Error('Previous attempt is uncertain. Check chat history before sending again.');}}
+      if(!this.speech)throw new Error('Speech is not configured');
+      const parts=splitForSpeech(a.text,1500),limit=voiceSettings(s).maxVoiceNotesPerHour,left=voiceBudget(s,a.chat,limit);
+      if(parts.length>left)throw new Error(`Voice note limit: ${limit} per chat per hour (${Math.max(0,left)} left, this needs ${parts.length}). The owner can change it with voice_settings.`);
+      // Make every note first, so a voice problem never leaves a half-sent message.
+      const notes=[];
+      try{for(const part of parts)notes.push(await this.speech.synthesize({text:part,voice:a.voice,speed:a.speed}));
+        if(key)s.kv(key,{chat:a.chat,text:a.text});
+        if(a.disclose)await w.send(a.chat,{text:'🤖 AI-generated voice note'});
+        const ids=[];
+        for(const n of notes){const sent=await w.send(a.chat,{audio:{url:n.path},mimetype:n.mimetype,ptt:true,...(n.seconds?{seconds:n.seconds}:{}),...(n.waveform?{waveform:n.waveform}:{})});ids.push(sent.id);voiceBudget(s,a.chat,limit,1);}
+        const result={id:ids[0],chat:a.chat,status:'submitted',voiceNote:true,notes:ids.length,ids,spokenSeconds:notes.reduce((t,n)=>t+(n.seconds||0),0),disclosed:a.disclose};
+        if(key)s.kv(key,{chat:a.chat,text:a.text,result});return result;
+      }finally{for(const n of notes)n.cleanup();}
+    },{write:true});
+    add('list_voices','List the text-to-speech voices available for send_voice_note on this computer (names and languages). With the natural Piper voice installed there is one fixed voice. Listing macOS voices can take several seconds.',{},()=>this.speech?this.speech.voices():{engine:null,voices:[]});
+    add('voice_settings','Read or change voice settings: autoTranscribe (write the text under every incoming voice note), autoDecline and autoDeclineMessage (decline incoming calls and text the caller), maxVoiceNotesPerHour (AI voice notes per chat per hour). Everything that acts on its own is off by default. Pass only the settings to change; pass nothing to read them. Only change these when the owner asks.',{autoTranscribe:z.boolean().optional(),autoDecline:z.boolean().optional(),autoDeclineMessage:z.string().min(1).max(500).optional(),maxVoiceNotesPerHour:z.number().int().min(1).max(100).optional()},a=>Object.values(a).some(v=>v!==undefined)?saveVoiceSettings(s,a):voiceSettings(s),{write:true,idempotent:true});
+    add('transcribe_voice_note','Turn a voice note (or any audio message) into text, locally, with no cloud service. Waits up to waitSeconds; if it is still running, poll get_media_analysis with the returned jobId. Needs "Enable Media Analysis.command" to have been run once. Transcripts can be wrong: say so when it matters.',{chat,id,language:z.string().regex(/^[a-z]{2,3}$/).optional(),waitSeconds:z.number().min(0).max(25).default(20)},async a=>{
+      const message=this.message(a.chat,a.id);if(mediaInfo(message)?.kind!=='audio')throw new Error('This message is not a voice note or audio message');
+      if(!this.analysis)throw new Error('Local media analysis storage is not configured');
+      const caps=await this.analysis.capabilities();if(!caps.transcription)throw new Error('Local transcription is not set up. Double-click Enable Media Analysis.command, then try again.');
+      const job=this.analysis.submit({chat:a.chat,id:a.id,mode:'transcribe',language:a.language,startSeconds:0},()=>{this.check(a.chat);this.message(a.chat,a.id);return this.requireFiles().prepare(w,a.chat,a.id);});
+      Promise.resolve(this.analysis.get(job.jobId).promise).then(()=>this.saveTranscript(a.chat,a.id,job.jobId)).catch(()=>{}); // also when it finishes after we stopped waiting
+      return this.analysis.result(job.jobId,{waitSeconds:a.waitSeconds});
+    });
+    add('list_calls','List the WhatsApp calls Relay has seen (incoming, missed, declined, answered on another device), newest first, in one chat or across all. Relay is a linked device: it can see calls and decline a ringing one, but it cannot place or answer calls or carry call audio. For spoken replies use send_voice_note.',{chat:chat.optional(),outcome:z.enum(['ringing','missed','answered','declined']).optional(),limit,offset},a=>s.messages({chat:a.chat,limit:100000}).filter(m=>m.kind==='call'&&!m.deleted&&this.permitted(m.chat)&&(!a.outcome||m.call?.outcome===a.outcome)).slice(a.offset,a.offset+a.limit).map(m=>{const {callFrom,...call}=m.call||{};return {id:m.id,chat:m.chat,timestamp:m.timestamp,...call,text:m.text};}));
+    add('decline_call','Decline a call that is ringing right now, and optionally send the caller a short text such as "I will answer with a voice note". Only works while the call is still ringing (about 60 seconds).',{chat,callId:id.optional(),message:z.string().min(1).max(500).optional()},async a=>{
+      const now=Math.floor(Date.now()/1000);
+      const call=s.messages({chat:a.chat,limit:200}).find(m=>m.kind==='call'&&m.call?.outcome==='ringing'&&(!a.callId||m.id===a.callId)&&now-Number(m.timestamp)<120);
+      if(!call)throw new Error('No call from this chat is ringing right now');
+      if(!call.call.callFrom)throw new Error('This call was seen without a caller ID, so it cannot be declined from here');
+      await w.connected().rejectCall(call.id,call.call.callFrom);
+      w.storeCall(a.chat,call.id,now,{outcome:'declined'},true);
+      const sent=a.message?await w.send(a.chat,{text:a.message}):undefined;
+      return {chat:a.chat,callId:call.id,status:'declined',...(sent?{messageId:sent.id}:{})};
+    },{write:true});
     add('get_group','Read group subject, description, participants and roles.',{chat},a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');return w.connected().groupMetadata(a.chat);});
     add('update_group','Update a group subject or description. Requires suitable WhatsApp permissions.',{chat,subject:z.string().min(1).max(100).optional(),description:z.string().max(2048).optional()},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');if(!a.subject&&a.description===undefined)throw new Error('Provide subject or description');if(a.subject)await w.connected().groupUpdateSubject(a.chat,a.subject);if(a.description!==undefined)await w.connected().groupUpdateDescription(a.chat,a.description);return {status:'submitted'};},{write:true,destructive:true});
     add('set_chat_settings','Archive/unarchive or mute/unmute a chat. The archive action needs a synced last message.',{chat,archived:z.boolean().optional(),muted:z.boolean().optional()},async a=>{

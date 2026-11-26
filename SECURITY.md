@@ -64,6 +64,14 @@ Since 1.2.0 each data folder has its own random 256-bit key, and Relay encrypts 
 - **Your bridge keeps the two keys** in its (encrypted at rest) database so it can sync changes. Anyone who can already read that database has the account's data anyway.
 - **Turning sync off** deletes the service's copy. Other computers keep their local accounts.
 
+## Voice notes and calls
+
+- Text-to-speech and transcription run on your own computer. The text for a voice note is written to a short-lived private file (mode 0600, in the `speech` folder of your data directory) while the audio is made, then deleted, even if sending fails. Nothing is sent to a cloud voice service.
+- An incoming voice note's transcript is stored under the message, inside your encrypted database like the message itself.
+- AI voice notes are labeled by default, limited per chat per hour, and respect `READ_ONLY` and `ALLOWED_CHATS` like every other write.
+- Relay is a linked device: it cannot place or answer calls or hear call audio. It can see calls and decline a ringing one. Auto-decline and auto-transcribe are off until you turn them on.
+- "Enable Voice.command" downloads one voice file (about 63 MB) from the pinned revision of `rhasspy/piper-voices` and refuses it if its SHA-256 doesn't match. Piper itself is installed from PyPI at a pinned version into a private virtual environment (`.voice-venv`).
+
 ## Prompt-injection safeguards
 
 Anyone who can message you can put text in front of your AI. Relay treats all WhatsApp content (message text, captions, file names, documents, transcripts, contact and group names) as **untrusted data**:

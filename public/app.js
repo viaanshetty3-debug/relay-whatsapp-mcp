@@ -284,10 +284,12 @@ async function refreshMessages(scroll=false){
   byId.clear();let date='';container.innerHTML=(more?'<button id="load-more" class="load-more">Load earlier messages ↑</button>':fromPhone?'<button id="load-older" class="load-more">Load older messages from your phone ↑</button>':'')+messages.reverse().map(m=>{
     const d=new Date(m.timestamp*1000).toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'});let divider='';if(d!==date){date=d;divider=`<div class="date-divider">${escape(d)}</div>`;}
     byId.set(m.id,m);
-    const actions=m.kind==='call'?'':`${m.hasMedia&&!m.deleted?'<button data-action="view-media">View media</button><button data-action="download">Download</button>':''}<button data-action="menu" aria-label="Message options" aria-haspopup="menu">⋯</button>`;
+    const ringing=m.kind==='call'&&m.call?.outcome==='ringing'&&Date.now()/1000-m.timestamp<120,canTranscribe=m.media?.voiceNote&&!m.fromMe&&!m.transcript&&!m.deleted;
+    const actions=m.kind==='call'?(ringing?'<button data-action="decline">Decline</button>':''):`${canTranscribe?'<button data-action="transcribe">Transcribe</button>':''}${m.hasMedia&&!m.deleted?'<button data-action="view-media">View media</button><button data-action="download">Download</button>':''}<button data-action="menu" aria-label="Message options" aria-haspopup="menu">⋯</button>`;
     const flags=`${m.starred?' · ★ starred':''}${m.pinned&&(!m.pinnedUntil||m.pinnedUntil*1000>Date.now())?' · 📌 pinned':''}`;
     const attachment=m.media&&!m.deleted?`<div class="attachment-label">${escape([m.media.voiceNote?'Voice note':m.media.kind,m.media.filename,m.media.durationSeconds!=null?m.media.durationSeconds+' sec':''].filter(Boolean).join(' · '))}</div>`:'';
-    return divider+`<article class="message ${m.fromMe?'mine':''} ${m.deleted?'deleted':''} ${m.kind==='call'?'call-entry':''} ${selecting?.has(m.id)?'selected':''}" data-message="${escape(m.id)}">${selecting?`<input type="checkbox" class="pick" aria-label="Select message" ${selecting.has(m.id)?'checked':''}>`:''}<div class="message-author">${m.fromMe?'You':escape(m.pushName || name(chat))}</div><div class="bubble">${escape(m.deleted?'This message was deleted':m.text || (m.media?'Attachment':'['+m.kind+']'))}${attachment}</div><div class="message-meta"><span>${time(m.timestamp)}${m.edited?' · edited':''}${flags}</span><div class="message-actions">${actions}</div></div></article>`;
+    const transcript=m.transcript?.text&&!m.deleted?`<div class="transcript">“${escape(m.transcript.text)}”</div>`:'';
+    return divider+`<article class="message ${m.fromMe?'mine':''} ${m.deleted?'deleted':''} ${m.kind==='call'?'call-entry':''} ${selecting?.has(m.id)?'selected':''}" data-message="${escape(m.id)}">${selecting?`<input type="checkbox" class="pick" aria-label="Select message" ${selecting.has(m.id)?'checked':''}>`:''}<div class="message-author">${m.fromMe?'You':escape(m.pushName || name(chat))}</div><div class="bubble">${escape(m.deleted?'This message was deleted':m.text || (m.media?'Attachment':'['+m.kind+']'))}${attachment}${transcript}</div><div class="message-meta"><span>${time(m.timestamp)}${m.edited?' · edited':''}${flags}</span><div class="message-actions">${actions}</div></div></article>`;
   }).join('');
   if(!messages.length)container.innerHTML='<div class="empty"><h2>Start the conversation.</h2><p>Only messages synced by WhatsApp appear here.</p></div>';
   if($('#load-more'))$('#load-more').onclick=guarded(async()=>{const old=container.scrollHeight;pageSize=Math.min(500,pageSize+100);await refreshMessages();container.scrollTop=container.scrollHeight-old;});
@@ -395,6 +397,14 @@ $('#messages').addEventListener('click',guarded(async e=>{
     case 'menu':e.stopPropagation();$('#msg-menu').hidden?openMenu(button,id):closeMenu();break;
     case 'download':{toast('Downloading attachment…');const media=await tool('download_media',{chat:selected,id});download(await mediaBlob(media),media.filename);break;}
     case 'view-media':await showMedia(selected,id);break;
+    case 'decline':await tool('decline_call',{chat:selected,callId:id});await refreshMessages(true);toast('Call declined');break;
+    case 'transcribe':{
+      const chat=selected;button.disabled=true;button.textContent='Transcribing…';
+      try{const r=await tool('transcribe_voice_note',{chat,id,waitSeconds:20});await refreshMessages();
+        if(r.status==='failed')throw new Error(r.error||'Transcription failed');
+        if(r.status!=='complete'){toast('Still transcribing; the text will appear under the voice note');for(let i=0;i<12&&selected===chat;i++){await new Promise(x=>setTimeout(x,5000));await refreshMessages();if(byId.get(id)?.transcript)break;}}}
+      catch(e){await refreshMessages();throw e;}
+      break;}
   }
 }));
 $('#composer').addEventListener('submit',guarded(async e=>{
@@ -417,6 +427,7 @@ $('#attach-menu').addEventListener('click',guarded(async e=>{
     case 'poll':$('#poll-form').reset();$('#poll-error').textContent='';$('#poll-dialog').showModal();break;
     case 'event':$('#event-form').reset();$('#event-error').textContent='';$('#event-dialog').showModal();break;
     case 'contact':$('#contact-form').reset();$('#contact-error').textContent='';$('#contact-dialog').showModal();break;
+    case 'voice':$('#voice-form').reset();$('#voice-error').textContent='';$('#voice-dialog').showModal();loadVoiceInfo();break;
   }
 }));
 async function sendFrom(dialogId,errorId,run){
@@ -433,6 +444,18 @@ $('#event-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#eve
   await tool('send_event',{chat,name:$('#event-name').value.trim(),description:$('#event-description').value.trim()||undefined,startTime:iso($('#event-start').value),endTime:iso($('#event-end').value)});});});
 $('#contact-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#contact-dialog','#contact-error',async chat=>{
   await tool('send_contact',{chat,name:$('#contact-name').value.trim(),phone:$('#contact-phone').value.trim()});});});
+async function loadVoiceInfo(){
+  try{
+    const caps=(await tool('media_capabilities')).speech||{},settings=await tool('voice_settings');
+    $('#voice-engine').textContent=caps.ready?'Voice: '+caps.voice+(caps.natural?'':' (basic). '+(caps.setup||'')):(caps.setup||'No voice is available on this computer.');
+    $('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;
+  }catch(e){$('#voice-engine').textContent='Could not check the voice: '+e.message;}
+}
+$('#voice-form').addEventListener('submit',e=>{e.preventDefault();const button=$('#voice-send');button.disabled=true;button.textContent='Making the voice note…';
+  sendFrom('#voice-dialog','#voice-error',async chat=>{
+    await tool('send_voice_note',{chat,text:$('#voice-text').value.trim(),speed:$('#voice-speed').value,disclose:$('#voice-disclose').checked,requestId:crypto.randomUUID()});
+  }).finally(()=>{button.disabled=false;button.textContent='Send voice note ↗';});});
+$('#voice-save').onclick=guarded(async()=>{await tool('voice_settings',{autoTranscribe:$('#vs-transcribe').checked,autoDecline:$('#vs-decline').checked,autoDeclineMessage:$('#vs-message').value.trim()||undefined,maxVoiceNotesPerHour:Number($('#vs-limit').value)||undefined});toast('Voice settings saved');});
 $('#file-input').addEventListener('change',guarded(async()=>{
   const file=$('#file-input').files[0];$('#file-input').value='';if(!file||!selected)return;if(file.size>500*1024*1024)throw new Error('Choose an attachment up to 500 MB');
   const chat=selected,caption=$('#message-input').value;if(!confirm(`Send ${file.name} to ${name(chat)}?`))return;

@@ -1,12 +1,12 @@
 # Relay
 
-**Your WhatsApp, as 54 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
+**Your WhatsApp, as 60 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
 
 [![CI](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js ≥ 22.13](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#auto-start-on-login)
-[![MCP tools](https://img.shields.io/badge/MCP%20tools-54-8A2BE2.svg)](#tool-reference)
+[![MCP tools](https://img.shields.io/badge/MCP%20tools-60-8A2BE2.svg)](#tool-reference)
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
 
@@ -86,7 +86,7 @@ You don't need the hosted part: a single bridge with Claude Desktop or Claude Co
 
 ## Why Relay
 
-### 54 WhatsApp tools, not just "send a message"
+### 60 WhatsApp tools, not just "send a message"
 Read and search history, follow live events with a durable cursor, download and **analyse attachments up to 500 MB** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
 
 ### Failover in about 4–6 seconds, never sending twice
@@ -326,6 +326,13 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `set_presence` | 🟡 | Online/offline, typing or recording indicators |
 | `subscribe_presence` | 🟢 | Receive a chat's typing and presence events through `wait_updates` |
 | `set_chat_settings` | 🟡 | Archive/unarchive, mute/unmute |
+| **Voice and calls** | | |
+| `send_voice_note` | 🟡 | Speak text as a WhatsApp voice note, using a voice on this computer (labelled "AI-generated voice note" unless you turn that off) |
+| `transcribe_voice_note` | 🟢 | Turn a voice note into text, locally (needs *Enable Media Analysis* once) |
+| `list_calls` | 🟢 | Calls Relay has seen: incoming, missed, declined, answered elsewhere |
+| `decline_call` | 🟡 | Decline a call that is ringing, optionally sending the caller a short text |
+| `list_voices` | 🟢 | The text-to-speech voices available on this computer |
+| `voice_settings` | 🟡 | Read or change voice settings: auto-transcribe, auto-decline calls, hourly limit on AI voice notes |
 | **Drafts and scheduling** | | |
 | `save_draft` | 🟡 | Save or update a local draft without sending |
 | `list_drafts` | 🟢 | List drafts |
@@ -333,6 +340,10 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `schedule_message` | 🟡 | Schedule a text for an ISO 8601 time; interrupted sends become *uncertain*, never re-sent |
 | `list_scheduled` | 🟢 | Scheduled messages and their delivery status |
 | `cancel_scheduled` | 🔴 | Cancel a pending scheduled message |
+
+**Voice notes, not live calls.** WhatsApp doesn't let a linked device like Relay place or answer calls or carry call audio, and faking it risks a ban on your number, so Relay doesn't try. What it does instead: it reads incoming voice notes (`transcribe_voice_note`), lets the AI answer in a spoken voice note (`send_voice_note`, an on-computer text-to-speech voice, nothing sent to a cloud voice service), shows your calls (`list_calls`) and can decline a ringing one with a text (`decline_call`). Voice notes need `ffmpeg` and a voice. For a **natural voice**, double-click **Enable Voice.command** once (it installs [Piper](https://github.com/OHF-Voice/piper1-gpl), a free local voice, and downloads a 63 MB voice file checked against a pinned checksum); without it Relay uses the basic system voice (macOS and Windows have one built in; on Linux or Termux install `espeak-ng`). Run `media_capabilities` to see what is ready. Making a voice note takes a few seconds on a normal computer. Text longer than 1,500 characters is split into several voice notes at sentence ends.
+
+**Safe by default.** An AI voice note is preceded by "🤖 AI-generated voice note" unless the AI is told not to, at most 10 are sent per chat per hour, and everything that acts on its own (transcribing every incoming voice note, declining calls) is **off** until you turn it on. In the dashboard, the paperclip menu has **🎙 Voice note (spoken by AI)**, with the settings underneath; incoming voice notes get a **Transcribe** button, and a ringing call gets **Decline**. Practice mode has a working voice too.
 
 The bridge also exposes the resource `whatsapp://recent` (recent permitted messages, labelled untrusted).
 
@@ -425,7 +436,7 @@ Before release, the full path (a Claude-style MCP client → Cloudflare doorway 
 | Check | Result |
 | --- | --- |
 | Wrong `x-api-key` | rejected (401) |
-| `initialize`, `tools/list` | 54 tools |
+| `initialize`, `tools/list` | 60 tools |
 | Tool call round trip (`status`, `list_chats`, `send_message`, `search_messages`) | ~0.4–0.8 s each |
 | Same `send_message` `requestId` sent twice | one message |
 | Primary frozen (like a closed laptop lid) | standby took over after **4.0 s** and **5.3 s** in two runs; a request already claimed by the frozen primary was handed over and answered in 5.8 s |
