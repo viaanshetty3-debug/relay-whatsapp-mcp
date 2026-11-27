@@ -71,6 +71,7 @@ Since 1.2.0 each data folder has its own random 256-bit key, and Relay encrypts 
 - AI voice notes are labeled by default, limited per chat per hour, and respect `READ_ONLY` and `ALLOWED_CHATS` like every other write.
 - Relay is a linked device: it cannot place or answer calls or hear call audio. It can see calls and decline a ringing one. Auto-decline and auto-transcribe are off until you turn them on.
 - "Enable Voice.command" downloads one voice file (about 63 MB) from the pinned revision of `rhasspy/piper-voices` and refuses it if its SHA-256 doesn't match. Piper itself is installed from PyPI at a pinned version into a private virtual environment (`.voice-venv`).
+- The Voice library (dashboard) downloads voice files from the pinned revision of `rhasspy/piper-voices` over HTTPS, one file at a time to a temporary name, and keeps a file only if its size and MD5 match the pinned catalog (`deploy/piper-catalog.json`); anything else is deleted. MD5 is Piper's published checksum, so it guards against corruption and a changed or wrong file at that revision, not against a malicious source; the pin to a git commit is the integrity anchor. The download routes need the owner token, are refused when `NODE_ENV=production` (hosted), refuse a download that would leave under 1 GB free, and there is one download at a time. The AI cannot start a download; it can only list voices and use installed ones.
 
 ## Prompt-injection safeguards
 

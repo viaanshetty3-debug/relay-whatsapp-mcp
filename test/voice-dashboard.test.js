@@ -29,7 +29,7 @@ test('dashboard: send a voice note, change voice settings, transcribe a voice no
   const errors = [], vc = new VirtualConsole(); vc.on('jsdomError', e => errors.push(e.message));
   const dom = new JSDOM(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), { url: base, runScripts: 'outside-only', virtualConsole: vc });
   const w = dom.window, d = w.document;
-  w.fetch = (url, opts) => fetch(base + url, opts); w.TextDecoder = TextDecoder; w.AbortController = AbortController; w.confirm = () => true; w.prompt = () => null;
+  w.fetch = (url, opts) => fetch(base + url, opts); w.TextDecoder = TextDecoder; w.AbortController = AbortController; w.confirm = () => true; w.Audio = class { play() { w.played = (w.played || 0) + 1; return Promise.resolve(); } pause() {} }; w.URL.createObjectURL = () => 'blob:test'; w.URL.revokeObjectURL = () => {}; w.prompt = () => null;
   w.HTMLElement.prototype.scrollIntoView = () => {};
   w.HTMLDialogElement.prototype.showModal = function () { this.open = true; }; w.HTMLDialogElement.prototype.close = function () { this.open = false; };
   Object.defineProperty(w.crypto, 'randomUUID', { value: randomUUID });
@@ -68,5 +68,20 @@ test('dashboard: send a voice note, change voice settings, transcribe a voice no
   d.querySelector('[data-message="call9"] [data-action="decline"]').click();
   await until(() => store.getMessage(ALEX, 'call9').call.outcome === 'declined', 'The call was not declined');
   await until(() => !d.querySelector('[data-message="call9"] [data-action="decline"]'), 'Decline button stayed');
+
+  // The voice library: search a language, download a voice with one click, test it, choose it, remove it.
+  $('[data-attach="voice"]').click(); await until(() => $('#vl-open'), 'No voice library button');
+  click('#vl-open'); await until(() => $('#voices-dialog').open && $('#vl-summary').textContent.includes('voices in'), 'The voice library did not open');
+  assert.match($('#vl-summary').textContent, /183 voices in 5\d languages · 0 downloaded/);
+  $('#vl-search').value = 'french'; $('#vl-search').dispatchEvent(new w.Event('input', { bubbles: true }));
+  const french = () => [...d.querySelectorAll('#vl-list .vl-row')].find(r => r.dataset.id.startsWith('fr_FR'));
+  await until(french, 'French voices are not listed');
+  assert.ok(!d.querySelector('#vl-list [data-id^="de_DE"]'), 'the search hid other languages');
+  const id = french().dataset.id; french().querySelector('[data-vl="get"]').click();
+  await until(() => french()?.querySelector('[data-vl="test"]'), 'The voice was not downloaded');
+  french().querySelector('[data-vl="test"]').click(); await until(() => w.played === 1, 'Test did not play a sample');
+  french().querySelector('[data-vl="use"]').click(); await until(() => store.kv('settings:voice')?.voice === id, 'The voice was not chosen');
+  await until(() => french()?.querySelector('[data-vl="use"]')?.textContent.includes('In use'), 'The chosen voice is not marked');
+  french().querySelector('[data-vl="remove"]').click(); await until(() => french()?.querySelector('[data-vl="get"]'), 'The voice was not removed');
   assert.deepEqual(errors, []);
 });

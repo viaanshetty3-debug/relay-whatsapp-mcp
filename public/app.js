@@ -448,7 +448,7 @@ async function loadVoiceInfo(){
   try{
     const caps=(await tool('media_capabilities')).speech||{},settings=await tool('voice_settings');
     $('#voice-engine').textContent=caps.ready?'Voice: '+caps.voice+(caps.natural?'':' (basic). '+(caps.setup||'')):(caps.setup||'No voice is available on this computer.');
-    $('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;
+    $('#voice-current').textContent=settings.voice?'Speaking voice: '+settings.voice+'.':'';$('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;
   }catch(e){$('#voice-engine').textContent='Could not check the voice: '+e.message;}
 }
 $('#voice-form').addEventListener('submit',e=>{e.preventDefault();const button=$('#voice-send');button.disabled=true;button.textContent='Making the voice note…';
@@ -456,6 +456,71 @@ $('#voice-form').addEventListener('submit',e=>{e.preventDefault();const button=$
     await tool('send_voice_note',{chat,text:$('#voice-text').value.trim(),speed:$('#voice-speed').value,disclose:$('#voice-disclose').checked,requestId:crypto.randomUUID()});
   }).finally(()=>{button.disabled=false;button.textContent='Send voice note ↗';});});
 $('#voice-save').onclick=guarded(async()=>{await tool('voice_settings',{autoTranscribe:$('#vs-transcribe').checked,autoDecline:$('#vs-decline').checked,autoDeclineMessage:$('#vs-message').value.trim()||undefined,maxVoiceNotesPerHour:Number($('#vs-limit').value)||undefined});toast('Voice settings saved');});
+// Voice library: download, test and choose a voice in any language from here, no terminal needed.
+const vl={data:null,current:'',timer:null,key:'',open:new Set(),audio:null,last:''};
+const vlMB=n=>n>=1000?(n/1000).toFixed(1)+' GB':n+' MB';
+async function vlLoad(){
+  try{
+    const [data,settings]=await Promise.all([api('/api/voices'),tool('voice_settings')]);
+    vl.data=data;vl.current=settings.voice||'';vlRender();
+    const state=data.job?.state||'';
+    if(state==='running'&&!vl.timer)vl.timer=setInterval(vlLoad,1000);
+    if(state!=='running'&&vl.timer){clearInterval(vl.timer);vl.timer=null;}
+    if(vl.last==='running'&&state==='done')toast(data.job.kind==='engine'?'Voice engine installed':'Download finished');
+    if(vl.last==='running'&&state==='error')$('#vl-error').textContent=data.job.error||'The download failed';
+    vl.last=state;if(state==='running')$('#vl-error').textContent='';
+  }catch(e){$('#vl-error').textContent=e.message;}
+}
+function vlRender(){
+  const d=vl.data;if(!d)return;
+  const job=d.job,running=job?.state==='running';
+  $('#vl-summary').textContent=`${d.voices.length} voices in ${d.languageCount} languages · ${d.installedCount} downloaded`;
+  $('#vl-engine').hidden=d.engineReady;$('#vl-install').disabled=running;
+  $('#vl-progress').hidden=!running;
+  if(running){const pct=job.total?Math.min(100,Math.round(100*job.done/job.total)):0;if(job.kind==='engine')$('#vl-bar').removeAttribute('value');else $('#vl-bar').value=pct;$('#vl-progress-text').textContent=job.kind==='engine'?(job.message||'Installing…'):`${pct}% · ${job.finished} of ${job.voices} voices · ${job.current}`;}
+  const all=$('#vl-all');all.hidden=!d.engineReady||!d.missingMB;all.disabled=running;all.textContent=`Download all languages (${vlMB(d.missingMB)})`;
+  const q=$('#vl-search').value.trim().toLowerCase(),f=$('#vl-filter').value,key=[d.installedCount,q,f,vl.current,d.engineReady,running].join('|');
+  if(key===vl.key)return;vl.key=key;
+  const inUse=vl.current.split('@')[0],groups=new Map();
+  for(const v of d.voices){
+    if(f==='installed'&&!v.installed||f==='available'&&v.installed)continue;
+    if(q&&![v.languageName,v.country,v.language,v.id].some(x=>x.toLowerCase().includes(q)))continue;
+    const g=groups.get(v.languageName)||[];g.push(v);groups.set(v.languageName,g);
+  }
+  const off=!d.engineReady||running?' disabled':'';
+  $('#vl-list').innerHTML=[...groups].map(([lang,list])=>{
+    const have=list.filter(v=>v.installed).length,missing=list.filter(v=>!v.installed).reduce((n,v)=>n+v.mb,0);
+    return `<details data-lang="${escape(lang)}"${vl.open.has(lang)||q?' open':''}><summary>${escape(lang)} <small>· ${list.length} voice${list.length===1?'':'s'}${have?` · ${have} downloaded`:''}</small></summary>${missing?`<p><button type="button" class="quiet" data-vl="lang" data-lang="${escape(lang)}"${off}>Download all ${escape(lang)} voices (${vlMB(missing)})</button></p>`:''}${list.map(v=>`<div class="vl-row" data-id="${escape(v.id)}"><span class="vl-name"><strong>${escape(v.name)}</strong> <small>${escape(v.country)} · ${escape(v.quality)}${v.speakers>1?' · '+v.speakers+' speakers':''}</small></span><span class="vl-actions">${v.installed?`${v.speakers>1?`<input class="vl-speaker" type="number" min="0" max="${v.speakers-1}" value="0" title="Speaker number" aria-label="Speaker number">`:''}<button type="button" data-vl="test">▶ Test</button><button type="button" data-vl="use">${inUse===v.id?'✓ In use':'Use'}</button><button type="button" class="quiet" data-vl="remove">Remove</button>`:`<button type="button" data-vl="get"${off}>Download (${vlMB(v.mb)})</button>`}</span></div>`).join('')}</details>`;
+  }).join('')||'<p class="blank-state">No voices match.</p>';
+}
+async function vlTest(row){
+  const speaker=row.querySelector('.vl-speaker')?.value,button=row.querySelector('[data-vl="test"]');button.disabled=true;
+  try{
+    const res=await fetch(withProfile('/api/voices/test'),{method:'POST',headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({voice:row.dataset.id,speaker:speaker===undefined?undefined:Number(speaker),text:$('#vl-text').value.trim()||undefined})});
+    if(!res.ok)throw new Error((await res.json()).error||'The test failed');
+    const url=URL.createObjectURL(await res.blob());vl.audio?.pause();vl.audio=new Audio(url);vl.audio.onended=()=>URL.revokeObjectURL(url);await vl.audio.play();
+  }finally{button.disabled=false;}
+}
+async function vlStart(body,question){
+  if(question&&!confirm(question))return;
+  $('#vl-error').textContent='';vl.last='running';await api('/api/voices/download',body);await vlLoad();
+}
+$('#vl-open').onclick=guarded(async()=>{vl.key='';$('#voices-dialog').showModal();await vlLoad();});
+$('#voices-dialog').addEventListener('close',()=>{vl.audio?.pause();clearInterval(vl.timer);vl.timer=null;});
+$('#vl-search').addEventListener('input',()=>vlRender());$('#vl-filter').addEventListener('change',()=>vlRender());
+$('#vl-install').onclick=guarded(async()=>{$('#vl-error').textContent='';vl.last='running';await api('/api/voices/install-engine',{});await vlLoad();});
+$('#vl-cancel').onclick=guarded(async()=>{await api('/api/voices/cancel',{});await vlLoad();});
+$('#vl-all').onclick=guarded(()=>vlStart({all:true},`Download every voice (${vlMB(vl.data.missingMB)})? This can take a long time and uses that much disk space. You can cancel at any time.`));
+$('#vl-list').addEventListener('toggle',e=>{const g=e.target.dataset?.lang;if(g){e.target.open?vl.open.add(g):vl.open.delete(g);}},true);
+$('#vl-list').addEventListener('click',guarded(async e=>{
+  const b=e.target.closest('button[data-vl]');if(!b)return;
+  const row=b.closest('.vl-row'),action=b.dataset.vl;
+  if(action==='get')await vlStart({ids:[row.dataset.id]});
+  else if(action==='lang'){const g=vl.data.voices.filter(v=>v.languageName===b.dataset.lang&&!v.installed);await vlStart({ids:g.map(v=>v.id)},`Download ${g.length} ${b.dataset.lang} voice${g.length===1?'':'s'} (${vlMB(g.reduce((n,v)=>n+v.mb,0))})?`);}
+  else if(action==='test')await vlTest(row);
+  else if(action==='use'){const n=row.querySelector('.vl-speaker')?.value,v=vl.data.voices.find(x=>x.id===row.dataset.id);await tool('voice_settings',{voice:row.dataset.id+(v.speakers>1?'@'+(Number(n)||0):'')});toast('This voice will be used for voice notes');vl.key='';await vlLoad();loadVoiceInfo();}
+  else if(action==='remove'){if(!confirm('Remove this voice from this computer? You can download it again later.'))return;await api('/api/voices/remove',{id:row.dataset.id});vl.key='';await vlLoad();}
+}));
 $('#file-input').addEventListener('change',guarded(async()=>{
   const file=$('#file-input').files[0];$('#file-input').value='';if(!file||!selected)return;if(file.size>500*1024*1024)throw new Error('Choose an attachment up to 500 MB');
   const chat=selected,caption=$('#message-input').value;if(!confirm(`Send ${file.name} to ${name(chat)}?`))return;

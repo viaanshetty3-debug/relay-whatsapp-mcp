@@ -2628,6 +2628,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "language": {
+          "description": "Browse the full voice catalog for one language, such as fr, Spanish or en_GB",
+          "type": "string",
+          "maxLength": 30
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2667,6 +2672,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "voice": {
+          "type": "string",
+          "maxLength": 60
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
