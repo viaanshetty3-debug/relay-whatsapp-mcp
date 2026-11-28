@@ -14,6 +14,8 @@
 ### Fixed
 - A profile-photo notice from someone who isn't in your contacts no longer creates a bogus contact row. For unsaved people WhatsApp sends a privacy hash, and Baileys reports an ID that isn't the contact.
 
+- The × button in dashboard dialogs did nothing (the page's security policy blocks inline click handlers); it works now.
+
 ### Changed
 - README: step-by-step quick start and a Connect ChatGPT section.
 - Tests no longer hang on Windows when a folder is still open; CI jobs have time limits.
