@@ -309,7 +309,7 @@ test('an account made with Google or GitHub has no password: turning on sync cho
 
   // A weak choice is refused and nothing is stored; a good one becomes the account's password once sync starts.
   let r = await a('/api/sync/start', { body: { password: 'short' } });
-  assert.equal(r.status, 400); assert.match(r.json.error, /at least 12 characters/);
+  assert.equal(r.status, 400); assert.match(r.json.error, /at least 10 characters/);
   assert.equal(store.kv('account:owner').passwordHash, undefined);
   r = await a('/api/sync/start', { body: { password: PASS } });
   assert.equal(r.status, 200, r.text); assert.equal(r.json.waitingForCode, true);

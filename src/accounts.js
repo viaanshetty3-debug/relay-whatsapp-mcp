@@ -22,7 +22,7 @@ const lower = s => String(s || '').trim().toLowerCase();
 
 export function passwordProblems(password, { email = '', name = '' } = {}) {
   const p = String(password || ''), problems = [];
-  if (p.length < 12) problems.push('at least 12 characters');
+  if (p.length < 10) problems.push('at least 10 characters');
   if (p.length > 256) problems.push('at most 256 characters');
   if (!/[a-z]/.test(p)) problems.push('a lowercase letter');
   if (!/[A-Z]/.test(p)) problems.push('an uppercase letter');

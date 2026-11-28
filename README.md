@@ -157,7 +157,7 @@ The sign-in page has two tabs, **Sign in** and **Create account**. Both work in 
 - **With Google, Microsoft, GitHub or Facebook** (whichever are set up): one click, with no form, phone number or emailed code. Relay takes your name and verified email from the provider. The first time, you choose a **passcode** (at least 8 characters). After that the provider button proves who you are and the passcode opens your chats.
 - **With your email:**
   1. Enter your **full name, country, phone number** (with its country code) and **email**.
-  2. Choose a **strong password**: 12+ characters with upper and lower case, a number and a symbol. It can't contain your name or email, and the form shows each rule as you type.
+  2. Choose a **strong password**: 10+ characters with upper and lower case, a number and a symbol. It can't contain your name or email, and the form shows each rule as you type.
   3. Relay emails a **6-digit code** to confirm your email. Enter it, and you're in.
 
 **Already made an account on another computer?** Use the **Sign in** tab the same way you created it. If you turned on [account sync](#use-an-account-on-another-computer-optional) there, your settings come along: with email and password directly, or with the provider button followed by **I already use this account on another computer** and your passcode.
