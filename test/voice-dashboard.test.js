@@ -83,5 +83,9 @@ test('dashboard: send a voice note, change voice settings, transcribe a voice no
   french().querySelector('[data-vl="use"]').click(); await until(() => store.kv('settings:voice')?.voice === id, 'The voice was not chosen');
   await until(() => french()?.querySelector('[data-vl="use"]')?.textContent.includes('In use'), 'The chosen voice is not marked');
   french().querySelector('[data-vl="remove"]').click(); await until(() => french()?.querySelector('[data-vl="get"]'), 'The voice was not removed');
+  // The page's security policy blocks inline styles and handlers, so the markup must not use them, and × must still close a dialog.
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /\son\w+="|\sstyle="/, 'no inline handlers or styles (the CSP would block them)');
+  $('#voices-dialog .dialog-close').click(); assert.equal($('#voices-dialog').open, false, 'the × closes the voice library');
   assert.deepEqual(errors, []);
 });

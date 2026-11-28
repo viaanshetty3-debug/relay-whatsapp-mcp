@@ -13,15 +13,19 @@
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/dashboard-demo.gif" alt="The Relay dashboard in demo mode: an inbox of sample chats, opening a conversation, sending a reply, and adding a second WhatsApp profile called Work." width="820"></p>
 <p align="center"><sub>Demo mode with sample chats (<code>npx relay-whatsapp-mcp demo</code>). Your real chats never leave your computer.</sub></p>
 
+<p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/voice-library-demo.gif" alt="The voice library: search French, download a voice with one click, play a sample and choose it for voice notes" width="760"></p>
+<p align="center"><sub>Voice library: 183 voices in 53 languages, one click to download, test and use. Recorded in demo mode.</sub></p>
+
 **Ask your AI things like:**
 - *"What did I miss in the family group today? Summarise it in three lines."*
 - *"Find the address Sam sent me last month."*
 - *"Transcribe the voice note from Priya and draft a reply. Don't send it yet."*
 - *"Check my Work WhatsApp for anything urgent."*
+- *"Reply to Mum with a short voice note in French."* (voices in 53 languages, downloaded with one click)
 
-**Why people use it:** free and self-hosted, works with Claude and ChatGPT, several WhatsApp accounts in one place, nothing sent without you asking, and a standby that takes over in seconds if your computer sleeps.
+**Why people use it:** free and self-hosted, speaks and transcribes voice notes on your own computer, works with Claude and ChatGPT, several WhatsApp accounts in one place, nothing sent without you asking, and a standby that takes over in seconds if your computer sleeps.
 
-**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the 44 tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
+**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the 60 tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
 
 ## Quickstart with npx
 

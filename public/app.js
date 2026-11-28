@@ -488,7 +488,7 @@ function vlRender(){
     const g=groups.get(v.languageName)||[];g.push(v);groups.set(v.languageName,g);
   }
   const off=!d.engineReady||running?' disabled':'';
-  $('#vl-list').innerHTML=[...groups].map(([lang,list])=>{
+  $('#vl-list').innerHTML=[...groups].sort((x,y)=>x[0].localeCompare(y[0])).map(([lang,list])=>{
     const have=list.filter(v=>v.installed).length,missing=list.filter(v=>!v.installed).reduce((n,v)=>n+v.mb,0);
     return `<details data-lang="${escape(lang)}"${vl.open.has(lang)||q?' open':''}><summary>${escape(lang)} <small>· ${list.length} voice${list.length===1?'':'s'}${have?` · ${have} downloaded`:''}</small></summary>${missing?`<p><button type="button" class="quiet" data-vl="lang" data-lang="${escape(lang)}"${off}>Download all ${escape(lang)} voices (${vlMB(missing)})</button></p>`:''}${list.map(v=>`<div class="vl-row" data-id="${escape(v.id)}"><span class="vl-name"><strong>${escape(v.name)}</strong> <small>${escape(v.country)} · ${escape(v.quality)}${v.speakers>1?' · '+v.speakers+' speakers':''}</small></span><span class="vl-actions">${v.installed?`${v.speakers>1?`<input class="vl-speaker" type="number" min="0" max="${v.speakers-1}" value="0" title="Speaker number" aria-label="Speaker number">`:''}<button type="button" data-vl="test">▶ Test</button><button type="button" data-vl="use">${inUse===v.id?'✓ In use':'Use'}</button><button type="button" class="quiet" data-vl="remove">Remove</button>`:`<button type="button" data-vl="get"${off}>Download (${vlMB(v.mb)})</button>`}</span></div>`).join('')}</details>`;
   }).join('')||'<p class="blank-state">No voices match.</p>';
@@ -673,3 +673,5 @@ async function startEvents(){
     if(!controller.signal.aborted)await new Promise(r=>{const timer=setTimeout(r,2000);controller.signal.addEventListener('abort',()=>{clearTimeout(timer);r();},{once:true});});
   }
 }
+// The page's security policy blocks inline onclick, so every dialog's × is handled here.
+document.addEventListener('click',e=>{const b=e.target.closest?.('.dialog-close');if(b)b.closest('dialog')?.close();});
