@@ -41,6 +41,11 @@ export class Store extends EventEmitter {
         try { this.db.exec(`ALTER TABLE messages ADD COLUMN ${col}`); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
       this.db.exec(`UPDATE messages SET kind=json_extract(data,'$.kind'), fromMe=COALESCE(json_extract(data,'$.fromMe'),0), deleted=COALESCE(json_extract(data,'$.deleted'),0) WHERE data NOT LIKE 'rv1:%'`);
     }
+    if (!cols.has('starred')) {
+      try { this.db.exec('ALTER TABLE messages ADD COLUMN starred INTEGER'); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+      this.pendingStarredBackfill = true;
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS message_kind ON messages(kind,timestamp)');
     this.encrypted = this.meta('encryption') === 'v1';
     if (this.encrypted && !vault) throw new Error('This Relay database is encrypted, but no key was given. Your data is safe; Relay needs its key to open it.');
     if (vault && this.encrypted) {
@@ -51,6 +56,12 @@ export class Store extends EventEmitter {
       this.encrypt();
       try { vault.open(this.meta('check'), 'store'); }
       catch { throw new Error("This database was encrypted with a different key, so Relay stopped instead of touching it."); }
+    }
+    if (this.pendingStarredBackfill) {
+      // One time: older databases did not keep "starred" in a column, so the search could not use it.
+      this.transaction(() => { const set = this.db.prepare('UPDATE messages SET starred=1 WHERE chat=? AND id=?');
+        for (const r of this.db.prepare('SELECT chat,id,data FROM messages').iterate()) { try { if (this.unseal(r.data, 'message').starred) set.run(r.chat, r.id); } catch {} } });
+      this.pendingStarredBackfill = false;
     }
     // An interrupted send may have reached WhatsApp. Never automatically resend it.
     this.db.prepare("UPDATE jobs SET status='uncertain' WHERE status='sending'").run();
@@ -119,8 +130,8 @@ export class Store extends EventEmitter {
   getRow(table, id) { const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(this.h(id)); return row && this.unseal(row.data, table); }
   writeMessage(m, replace = true) {
     const enc = !!this.vault;
-    this.db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO messages(chat,id,timestamp,text,data,kind,fromMe,deleted) VALUES(?,?,?,?,?,?,?,?)`)
-      .run(this.h(m.chat), m.id, m.timestamp ?? null, enc ? null : (m.text ?? null), this.seal(m, 'message'), m.kind ?? null, m.fromMe ? 1 : 0, m.deleted ? 1 : 0);
+    this.db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO messages(chat,id,timestamp,text,data,kind,fromMe,deleted,starred) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run(this.h(m.chat), m.id, m.timestamp ?? null, enc ? null : (m.text ?? null), this.seal(m, 'message'), m.kind ?? null, m.fromMe ? 1 : 0, m.deleted ? 1 : 0, m.starred ? 1 : 0);
   }
   // WhatsApp sometimes uses a hidden ID ("…@lid") for a person instead of their phone number.
   // Moves everything stored under one chat ID to another, merging with what's already there.
@@ -164,7 +175,14 @@ export class Store extends EventEmitter {
     const r = this.db.prepare('SELECT data FROM messages WHERE chat=? AND id=?').get(this.h(chat), id);
     return r && this.unseal(r.data, 'message');
   }
-  messages({chat, query='', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all'}={}) {
+  // Counts without loading any message: starred, and "real" media (not text, reactions or deleted).
+  countMessages({chat, starred=false, media=false}={}) {
+    const clauses = ['chat=?'], values = [this.h(chat)];
+    if (starred) clauses.push('starred=1');
+    if (media) { clauses.push("kind IS NOT NULL AND kind NOT IN ('conversation','extendedTextMessage','protocolMessage','reactionMessage') AND COALESCE(deleted,0)=0"); }
+    return this.db.prepare(`SELECT COUNT(*) n FROM messages WHERE ${clauses.join(' AND ')}`).get(...values).n;
+  }
+  messages({chat, query='', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all',messageKind,starred,notDeleted=false}={}) {
     const clauses = [], values=[];
     if(chat) { clauses.push('chat=?'); values.push(this.h(chat)); }
     // Encrypted text can't be searched by the database: matching rows are decrypted and filtered below.
@@ -175,6 +193,9 @@ export class Store extends EventEmitter {
       clauses.push(`kind IN (${kinds.map(()=>'?').join(',')})`);values.push(...kinds);
       clauses.push('COALESCE(deleted,0)=0');
     }
+    if(messageKind) { clauses.push('kind=?'); values.push(messageKind); }
+    if(starred) clauses.push('starred=1');
+    if(notDeleted) clauses.push('COALESCE(deleted,0)=0');
     if(before !== undefined) { clauses.push('timestamp<?'); values.push(before); }
     if(after !== undefined) { clauses.push('timestamp>=?'); values.push(after); }
     if(fromMe !== undefined) { clauses.push('COALESCE(fromMe,0)=?'); values.push(Number(fromMe)); }

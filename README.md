@@ -370,6 +370,7 @@ The bridge also exposes the resource `whatsapp://recent` (recent permitted messa
 | `GOOGLE_`/`MICROSOFT_`/`GITHUB_`/`FACEBOOK_CLIENT_ID` and `_CLIENT_SECRET` | unset | Your own OAuth apps for the sign-in buttons (used instead of the shared service) |
 | `AUTO_CONNECT` | `true` with `npm run service` | Reconnect a saved WhatsApp session on start |
 | `READ_ONLY` | `false` | Block every outgoing action, draft change and schedule |
+| `RELAY_TOOLSET` | `all` | Which tools your AI is offered. `core` is the everyday set (about 20 tools) and saves context in every conversation; add groups with commas, for example `core,voice,groups`. Groups: `core`, `messages`, `media`, `voice`, `groups`, `contacts`. The dashboard always has every tool |
 | `ALLOWED_CHATS` | all chats | Comma-separated chat JIDs the AI may access |
 | `PUBLIC_URL` | local | Public HTTPS origin if you expose the bridge directly (enables OAuth) |
 | `RELAY_HOME` | the clone, or `~/.relay-whatsapp-mcp` for npm installs | Folder holding `.env` and `data/` |

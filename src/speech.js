@@ -52,7 +52,7 @@ export async function waveformOf(file,samples=64) {
     if(block<1)return undefined;
     const bars=[];for(let i=0;i<samples;i++){let sum=0;for(let j=0;j<block;j++)sum+=Math.abs(data[i*block+j]);bars.push(sum/block);}
     const peak=Math.max(...bars);if(!(peak>0))return undefined;
-    return new Uint8Array(bars.map(n=>Math.floor(100*n/peak)));
+    return new Uint8Array(bars.map(n=>Math.min(100,Math.round(100*n/peak)))); // round, not floor: 100*peak/peak can come out as 99.999… and lose the tallest bar
   }catch{return undefined;}
 }
 

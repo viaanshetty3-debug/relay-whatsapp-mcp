@@ -177,3 +177,62 @@ test('owner can revoke a remote client and invalidate all its issued tokens',asy
   const headers={Authorization:'Bearer '+config.token};const list=await request('/api/clients',{headers});assert.equal((await list.json())[0].name,'Test AI');
   assert.equal((await request('/api/clients/abc/revoke',{method:'POST',headers})).status,200);assert.deepEqual(store.kv('oauth:tokens'),{});assert.deepEqual(store.kv('oauth:clients'),{});
 });
+
+test('list_chats and list_contacts return only the public fields, and skip nameless contacts', async t => {
+  const store = new Store(':memory:'), config = { allowed: new Set(), readOnly: false, demo: false, dir: undefined };
+  t.after(() => store.close());
+  const chat = '15550100001@s.whatsapp.net', ghost = '99999@lid';
+  store.put('chats', { id: chat, name: 'Alex', unreadCount: 2, conversationTimestamp: 100, preview: 'hi', messageSecret: 'SECRET', mediaKey: 'KEY', tcToken: 'TOKEN', thumbnail: 'AAAA'.repeat(100) });
+  store.put('contacts', { id: chat, name: 'Alex', notify: 'Alex M', imgUrl: 'changed', contactPrimaryIdentityKey: 'IDKEY', tcToken: 'TOKEN' });
+  store.put('contacts', { id: ghost, imgUrl: 'removed' });
+  const bridge = new Bridge(store, { state: 'connected', status: () => ({}) }, config);
+  const chats = await bridge.call('list_chats', {});
+  assert.deepEqual(chats, [{ id: chat, name: 'Alex', unreadCount: 2, conversationTimestamp: 100, preview: 'hi' }]);
+  const contacts = await bridge.call('list_contacts', {});
+  assert.deepEqual(contacts, [{ id: chat, name: 'Alex', notify: 'Alex M' }], 'no key material, no nameless @lid rows');
+  assert.doesNotMatch(JSON.stringify([chats, contacts]), /SECRET|KEY|TOKEN|AAAA/);
+  assert.equal((await bridge.call('list_contacts', { query: 'alex m' })).length, 1);
+});
+
+test('starred, links, calls and contact counts are filtered in SQL (old rows get backfilled, other filters are not confused)', async t => {
+  const store = new Store(':memory:'), chat = '15550100001@s.whatsapp.net', other = '15550100002@s.whatsapp.net';
+  t.after(() => store.close());
+  const bridge = new Bridge(store, { state: 'connected', status: () => ({}) }, { allowed: new Set(), readOnly: false, demo: false });
+  for (let i = 0; i < 1200; i++) store.message({ chat, id: 'm' + i, text: i % 100 === 0 ? 'see https://example.com/' + i : 'hello ' + i, kind: 'conversation', timestamp: 1000 + i, starred: i % 400 === 0 });
+  store.message({ chat, id: 'call1', text: 'call', kind: 'call', call: { outcome: 'missed' }, timestamp: 5000 });
+  store.message({ chat: other, id: 'call2', text: 'call', kind: 'call', call: { outcome: 'declined' }, timestamp: 5001 });
+  assert.equal((await bridge.call('list_starred', { chat })).length, 3);
+  assert.equal((await bridge.call('list_starred', {})).length, 3);
+  const links = await bridge.call('list_links', { chat, limit: 5, offset: 2 });
+  assert.deepEqual(links.map(l => l.url), ['https://example.com/900', 'https://example.com/800', 'https://example.com/700', 'https://example.com/600', 'https://example.com/500']);
+  assert.equal((await bridge.call('list_links', { chat, limit: 100 })).length, 12);
+  assert.deepEqual((await bridge.call('list_calls', {})).map(c => c.id), ['call2', 'call1']);
+  assert.deepEqual((await bridge.call('list_calls', { outcome: 'missed' })).map(c => c.id), ['call1']);
+  assert.equal(store.countMessages({ chat, starred: true }), 3);
+  assert.equal(store.countMessages({ chat, media: true }), 1, 'only the call counts as non-text; text messages do not');
+});
+
+test('toolsets: every tool belongs to a group, RELAY_TOOLSET=core offers fewer, a typo is an error, the version is the package version', async t => {
+  const { TOOLSETS, offeredTools } = await import('../src/toolsets.js');
+  const store = new Store(':memory:'); t.after(() => store.close());
+  const bridge = new Bridge(store, { state: 'connected', status: () => ({}) }, { allowed: new Set(), readOnly: false, demo: false });
+  const grouped = new Set(Object.values(TOOLSETS).flat());
+  const missing = bridge.definitions.map(d => d.name).filter(n => !grouped.has(n) && n !== 'list_profiles');
+  assert.deepEqual(missing, [], 'a new tool must be added to a group in src/toolsets.js');
+  assert.deepEqual([...grouped].filter(n => !bridge.definitions.some(d => d.name === n) && n !== 'list_profiles'), [], 'no group lists a tool that does not exist');
+  assert.equal(offeredTools(bridge.definitions, 'all').length, bridge.definitions.length);
+  assert.equal(offeredTools(bridge.definitions, undefined).length, bridge.definitions.length);
+  const core = offeredTools(bridge.definitions, 'core').map(d => d.name);
+  assert.ok(core.includes('send_message') && core.includes('get_messages') && !core.includes('create_group'));
+  assert.ok(offeredTools(bridge.definitions, 'core,groups').some(d => d.name === 'create_group'));
+  assert.throws(() => offeredTools(bridge.definitions, 'cor'), /unknown group "cor"/);
+  const { version } = JSON.parse((await import('node:fs')).readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const { mcpServer } = await import('../src/tools.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const server = mcpServer(bridge), client = new Client({ name: 't', version: '1' }); const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  assert.equal(client.getServerVersion().version, version);
+  assert.equal((await bridge.call('status', {})).tools, bridge.definitions.length + 1);
+  await client.close();
+});

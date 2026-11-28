@@ -29,7 +29,7 @@
   },
   "files": [
     "bin/",
-    "src/",
+    "src/*.js",
     "public/",
     "setup.mjs",
     "scripts/child-watchdog.mjs",

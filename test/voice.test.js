@@ -215,3 +215,15 @@ test('pronunciations: names are respelled for the voice engine (whole words, any
   await bridge.call('send_voice_note', { chat: MUM, text: 'Hello Viaan, welcome back' });
   assert.equal(log[0].text, 'Hello Vee-ahn, welcome back');
 });
+
+test('waveformOf: the loudest bar is always exactly 100, however the numbers round', async t => {
+  const { waveformOf } = await import('../src/speech.js');
+  const dir = mkdtempSync(join(tmpdir(), 'relay-wave-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const amp of [0.1, 0.3, 0.33, 0.7, 0.9]) {                 // 16-bit mono WAVs of varying loudness and shape
+    const n = 8000, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(Math.sin(i / (7 + amp * 30)) * amp * (1 + (i % 997) / 1000) * 20000))), 44 + i * 2);
+    const file = join(dir, 'w' + amp + '.wav'); writeFileSync(file, b);
+    const wave = await waveformOf(file);
+    assert.equal(wave.length, 64); assert.equal(Math.max(...wave), 100, 'amp ' + amp);
+  }
+});
