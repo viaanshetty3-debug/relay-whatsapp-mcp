@@ -13,7 +13,7 @@
 - Not possible from a linked device, so not included: placing or answering calls and live call audio (WhatsApp doesn't allow it; faking it risks a ban). Voice notes are the supported way to talk.
 
 ### Fixed
-- `list_chats` and `list_contacts` no longer return raw internal rows (message secrets, media keys, tokens, identity keys, thumbnails). Chats return `id`, `name`, `unreadCount`, `conversationTimestamp` and `preview`; contacts return `id`, `name`, `notify` and `verifiedName`, and nameless `@lid` placeholder rows are skipped.
+- `list_chats` and `list_contacts` no longer return raw internal rows (message secrets, media keys, tokens, identity keys, thumbnails). Chats return `id`, `name`, `unreadCount`, `conversationTimestamp` and `preview`; contacts return `id`, `name`, `notify` and `verifiedName` (only the fields that have a value).
 - `list_starred`, `list_links`, `list_calls` and the counts in `get_contact_info` filter in the database instead of loading up to 100,000 messages into memory. Older databases get a one-time, automatic upgrade (a `starred` column).
 - The MCP server reported version 1.1.0; it now reports the real package version. `status` counts `list_profiles`, so it agrees with the 60 tools clients see.
 - A profile-photo notice from someone who isn't in your contacts no longer creates a bogus contact row. For unsaved people WhatsApp sends a privacy hash, and Baileys reports an ID that isn't the contact.

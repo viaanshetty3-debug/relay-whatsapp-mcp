@@ -178,7 +178,7 @@ test('owner can revoke a remote client and invalidate all its issued tokens',asy
   assert.equal((await request('/api/clients/abc/revoke',{method:'POST',headers})).status,200);assert.deepEqual(store.kv('oauth:tokens'),{});assert.deepEqual(store.kv('oauth:clients'),{});
 });
 
-test('list_chats and list_contacts return only the public fields, and skip nameless contacts', async t => {
+test('list_chats and list_contacts return only the public fields, and keep nameless contacts', async t => {
   const store = new Store(':memory:'), config = { allowed: new Set(), readOnly: false, demo: false, dir: undefined };
   t.after(() => store.close());
   const chat = '15550100001@s.whatsapp.net', ghost = '99999@lid';
@@ -189,7 +189,7 @@ test('list_chats and list_contacts return only the public fields, and skip namel
   const chats = await bridge.call('list_chats', {});
   assert.deepEqual(chats, [{ id: chat, name: 'Alex', unreadCount: 2, conversationTimestamp: 100, preview: 'hi' }]);
   const contacts = await bridge.call('list_contacts', {});
-  assert.deepEqual(contacts, [{ id: chat, name: 'Alex', notify: 'Alex M' }], 'no key material, no nameless @lid rows');
+  assert.deepEqual(contacts, [{ id: chat, name: 'Alex', notify: 'Alex M' }, { id: ghost }], 'no key material; nameless contacts are still listed');
   assert.doesNotMatch(JSON.stringify([chats, contacts]), /SECRET|KEY|TOKEN|AAAA/);
   assert.equal((await bridge.call('list_contacts', { query: 'alex m' })).length, 1);
 });
