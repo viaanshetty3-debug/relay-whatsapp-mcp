@@ -5,7 +5,7 @@ import { MediaFiles } from './media-files.js';
 import { toSeconds } from './store.js';
 import { MediaAnalysis } from './media-analysis.js';
 import { Speech, MAX_SPEECH_TOTAL, SPEEDS, splitForSpeech } from './speech.js';
-import { voiceSettings, saveVoiceSettings, voiceBudget } from './voice-settings.js';
+import { voiceSettings,applyPronunciations, saveVoiceSettings, voiceBudget } from './voice-settings.js';
 const chat=z.string().min(3).max(150).describe('Exact WhatsApp chat JID from list_chats, or a phone number with country code');
 const id=z.string().min(1).max(200);
 const text=z.string().min(1).max(65000);
@@ -221,7 +221,7 @@ export class Bridge {
       if(parts.length>left)throw new Error(`Voice note limit: ${limit} per chat per hour (${Math.max(0,left)} left, this needs ${parts.length}). The owner can change it with voice_settings.`);
       // Make every note first, so a voice problem never leaves a half-sent message.
       const notes=[];
-      try{for(const part of parts)notes.push(await this.speech.synthesize({text:part,voice:a.voice||voiceSettings(s).voice||undefined,speed:a.speed}));
+      try{for(const part of parts)notes.push(await this.speech.synthesize({text:applyPronunciations(part,voiceSettings(s).pronunciations),voice:a.voice||voiceSettings(s).voice||undefined,speed:a.speed}));
         if(key)s.kv(key,{chat:a.chat,text:a.text});
         if(a.disclose)await w.send(a.chat,{text:'🤖 AI-generated voice note'});
         const ids=[];
@@ -231,7 +231,7 @@ export class Bridge {
       }finally{for(const n of notes)n.cleanup();}
     },{write:true});
     add('list_voices','List the text-to-speech voices for send_voice_note. With Piper (the natural voice) this shows the voices installed on this computer and, when you pass language (fr, Spanish, en_GB ...), the whole catalog for that language: 50+ languages and over 2,000 speakers, each marked installed or not. Only the owner can download more, in the dashboard. Listing macOS system voices can take several seconds.',{language:z.string().max(30).optional().describe('Browse the full voice catalog for one language, such as fr, Spanish or en_GB')},a=>this.speech?this.speech.voices(a.language):{engine:null,voices:[]});
-    add('voice_settings','Read or change voice settings: autoTranscribe (write the text under every incoming voice note), autoDecline and autoDeclineMessage (decline incoming calls and text the caller), maxVoiceNotesPerHour (AI voice notes per chat per hour), voice (the default spoken voice). Everything that acts on its own is off by default. Pass only the settings to change; pass nothing to read them. Only change these when the owner asks.',{autoTranscribe:z.boolean().optional(),autoDecline:z.boolean().optional(),autoDeclineMessage:z.string().min(1).max(500).optional(),voice:z.string().max(60).optional(),maxVoiceNotesPerHour:z.number().int().min(1).max(100).optional()},a=>Object.values(a).some(v=>v!==undefined)?saveVoiceSettings(s,a):voiceSettings(s),{write:true,idempotent:true});
+    add('voice_settings','Read or change voice settings: autoTranscribe (write the text under every incoming voice note), autoDecline and autoDeclineMessage (decline incoming calls and text the caller), maxVoiceNotesPerHour (AI voice notes per chat per hour), voice (the default spoken voice), pronunciations (respellings so names are said right; replaces the whole list). Everything that acts on its own is off by default. Pass only the settings to change; pass nothing to read them. Only change these when the owner asks.',{autoTranscribe:z.boolean().optional(),autoDecline:z.boolean().optional(),autoDeclineMessage:z.string().min(1).max(500).optional(),voice:z.string().max(60).optional(),pronunciations:z.record(z.string().max(40),z.string().max(60)).optional().describe('How to say names the voice gets wrong, as a whole replacement list: {"Viaan":"Vee-ahn"}'),maxVoiceNotesPerHour:z.number().int().min(1).max(100).optional()},a=>Object.values(a).some(v=>v!==undefined)?saveVoiceSettings(s,a):voiceSettings(s),{write:true,idempotent:true});
     add('transcribe_voice_note','Turn a voice note (or any audio message) into text, locally, with no cloud service. Waits up to waitSeconds; if it is still running, poll get_media_analysis with the returned jobId. Needs "Enable Media Analysis.command" to have been run once. Transcripts can be wrong: say so when it matters.',{chat,id,language:z.string().regex(/^[a-z]{2,3}$/).optional(),waitSeconds:z.number().min(0).max(25).default(20)},async a=>{
       const message=this.message(a.chat,a.id);if(mediaInfo(message)?.kind!=='audio')throw new Error('This message is not a voice note or audio message');
       if(!this.analysis)throw new Error('Local media analysis storage is not configured');

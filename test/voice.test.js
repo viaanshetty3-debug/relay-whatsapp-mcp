@@ -201,3 +201,17 @@ test('practice mode has a working voice: capabilities, voices and a sent voice n
   assert.equal(r.voiceNote, true);
   assert.ok(store.messages({ chat: '15550100001@s.whatsapp.net', limit: 5 }).some(m => m.text === '🎙 Voice note'));
 });
+
+test('pronunciations: names are respelled for the voice engine (whole words, any capitals), validated, and the text sent to the chat is untouched', async t => {
+  const { bridge } = await setup(t); const log = [];
+  bridge.speech = fakeSpeech(log);
+  const { applyPronunciations } = await import('../src/voice-settings.js');
+  assert.equal(applyPronunciations('Hi Viaan, viaan! Viaans and Viaan.', { Viaan: 'Vee-ahn' }), 'Hi Vee-ahn, Vee-ahn! Viaans and Vee-ahn.');
+  assert.equal(applyPronunciations('Anna Marie met Anna', { Anna: 'Ah-na', 'Anna Marie': 'Ah-na Ma-ree' }), 'Ah-na Ma-ree met Ah-na', 'longest name first');
+  assert.equal((await bridge.call('voice_settings', {})).pronunciations.constructor, Object);
+  await assert.rejects(bridge.call('voice_settings', { pronunciations: { 'a;b': 'x' } }), /A name can have letters/);
+  await assert.rejects(bridge.call('voice_settings', { pronunciations: { Viaan: '$(rm -rf)' } }), /How to say Viaan/);
+  assert.deepEqual((await bridge.call('voice_settings', { pronunciations: { Viaan: 'Vee-ahn' } })).pronunciations, { Viaan: 'Vee-ahn' });
+  await bridge.call('send_voice_note', { chat: MUM, text: 'Hello Viaan, welcome back' });
+  assert.equal(log[0].text, 'Hello Vee-ahn, welcome back');
+});

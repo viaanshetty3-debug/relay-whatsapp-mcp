@@ -2676,6 +2676,18 @@
         "voice": {
           "type": "string",
           "maxLength": 60
+        },
+        "pronunciations": {
+          "description": "How to say names the voice gets wrong, as a whole replacement list: {\"Viaan\":\"Vee-ahn\"}",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 60
+          }
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",

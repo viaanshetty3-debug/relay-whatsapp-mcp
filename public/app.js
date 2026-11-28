@@ -448,14 +448,14 @@ async function loadVoiceInfo(){
   try{
     const caps=(await tool('media_capabilities')).speech||{},settings=await tool('voice_settings');
     $('#voice-engine').textContent=caps.ready?'Voice: '+caps.voice+(caps.natural?'':' (basic). '+(caps.setup||'')):(caps.setup||'No voice is available on this computer.');
-    $('#voice-current').textContent=settings.voice?'Speaking voice: '+settings.voice+'.':'';$('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;
+    $('#voice-current').textContent=settings.voice?'Speaking voice: '+settings.voice+'.':'';$('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;$('#vs-names').value=Object.entries(settings.pronunciations||{}).map(([k,v])=>k+' = '+v).join('\n');
   }catch(e){$('#voice-engine').textContent='Could not check the voice: '+e.message;}
 }
 $('#voice-form').addEventListener('submit',e=>{e.preventDefault();const button=$('#voice-send');button.disabled=true;button.textContent='Making the voice note…';
   sendFrom('#voice-dialog','#voice-error',async chat=>{
     await tool('send_voice_note',{chat,text:$('#voice-text').value.trim(),speed:$('#voice-speed').value,disclose:$('#voice-disclose').checked,requestId:crypto.randomUUID()});
   }).finally(()=>{button.disabled=false;button.textContent='Send voice note ↗';});});
-$('#voice-save').onclick=guarded(async()=>{await tool('voice_settings',{autoTranscribe:$('#vs-transcribe').checked,autoDecline:$('#vs-decline').checked,autoDeclineMessage:$('#vs-message').value.trim()||undefined,maxVoiceNotesPerHour:Number($('#vs-limit').value)||undefined});toast('Voice settings saved');});
+$('#voice-save').onclick=guarded(async()=>{await tool('voice_settings',{autoTranscribe:$('#vs-transcribe').checked,autoDecline:$('#vs-decline').checked,autoDeclineMessage:$('#vs-message').value.trim()||undefined,maxVoiceNotesPerHour:Number($('#vs-limit').value)||undefined,pronunciations:Object.fromEntries($('#vs-names').value.split('\n').map(l=>l.split('=').map(x=>x.trim())).filter(p=>p.length===2&&p[0]&&p[1]))});toast('Voice settings saved');});
 // Voice library: download, test and choose a voice in any language from here, no terminal needed.
 const vl={data:null,current:'',timer:null,key:'',open:new Set(),audio:null,last:''};
 const vlMB=n=>n>=1000?(n/1000).toFixed(1)+' GB':n+' MB';
