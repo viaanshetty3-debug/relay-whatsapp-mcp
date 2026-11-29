@@ -349,6 +349,8 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 
 **A voice in any language, one click to download.** Open the 🎙 voice dialog and choose **Choose a voice or download languages…** to browse the Voice library: 183 voices in 53 languages (over 2,000 speakers, from Arabic to Welsh). Click **Download** next to a voice, **▶ Test** to hear it, and **Use** to make it the voice for voice notes; or download a whole language, or everything (about 12 GB). Nothing is bundled in the package: voices come from Piper's public voice collection at a pinned revision and are checked against its checksums before use. Only you can download voices (the AI can list them and speak with ones you have installed), and only on your own computer. This is Piper's voice set: accents come from the voice and its region (for example `en_GB`), not from cloning.
 
+**Names said right.** Voice settings has a pronunciation list: one `word = how to say it` per line (for example `Viaan = Vee-ahn`). It changes only the spoken audio, never the text, and matches whole words regardless of case (up to 50 entries; the AI can set it with `voice_settings`).
+
 **Safe by default.** An AI voice note is preceded by "🤖 AI-generated voice note" unless the AI is told not to, at most 10 are sent per chat per hour, and everything that acts on its own (transcribing every incoming voice note, declining calls) is **off** until you turn it on. In the dashboard, the paperclip menu has **🎙 Voice note (spoken by AI)**, with the settings underneath; incoming voice notes get a **Transcribe** button, and a ringing call gets **Decline**. Practice mode has a working voice too.
 
 The bridge also exposes the resource `whatsapp://recent` (recent permitted messages, labelled untrusted).
