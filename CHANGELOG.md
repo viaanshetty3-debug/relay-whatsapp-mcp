@@ -10,7 +10,7 @@
 - **`RELAY_TOOLSET`** lets you offer your AI fewer tools (`core`, or `core,voice,groups`...) to save context. Default is all of them.
 - `voice_settings` (and a **Voice settings** panel in the dashboard) controls all of this. Everything that acts on its own is off until you turn it on. 60 tools.
 - **Dashboard:** 🎙 *Voice note (spoken by AI)* in the paperclip menu, **Transcribe** on incoming voice notes, transcripts under them, **Decline** on a ringing call. Practice mode has a working voice too.
-- Not possible from a linked device, so not included: placing or answering calls and live call audio (WhatsApp doesn't allow it; faking it risks a ban). Voice notes are the supported way to talk.
+- Not included: placing or answering calls and live call audio. WhatsApp's own apps can do it, but the library Relay uses (Baileys) cannot, and reverse-engineering the call system would risk a ban. Voice notes are the supported way to talk.
 
 ### Fixed
 - `list_chats` and `list_contacts` no longer return raw internal rows (message secrets, media keys, tokens, identity keys, thumbnails). Chats return `id`, `name`, `unreadCount`, `conversationTimestamp` and `preview`; contacts return `id`, `name`, `notify` and `verifiedName` (only the fields that have a value).
