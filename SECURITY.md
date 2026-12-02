@@ -72,6 +72,11 @@ Since 1.2.0 each data folder has its own random 256-bit key, and Relay encrypts 
 - Relay cannot place or answer calls or hear call audio (the WhatsApp library it uses does not support calls). It can see calls and decline a ringing one. Auto-decline and auto-transcribe are off until you turn them on.
 - "Enable Voice.command" downloads one voice file (about 63 MB) from the pinned revision of `rhasspy/piper-voices` and refuses it if its SHA-256 doesn't match. Piper itself is installed from PyPI at a pinned version into a private virtual environment (`.voice-venv`).
 - The Voice library (dashboard) downloads voice files from the pinned revision of `rhasspy/piper-voices` over HTTPS, one file at a time to a temporary name, and keeps a file only if its size and MD5 match the pinned catalog (`deploy/piper-catalog.json`); anything else is deleted. MD5 is Piper's published checksum, so it guards against corruption and a changed or wrong file at that revision, not against a malicious source; the pin to a git commit is the integrity anchor. The download routes need the owner token, are refused when `NODE_ENV=production` (hosted), refuse a download that would leave under 1 GB free, and there is one download at a time. The AI cannot start a download; it can only list voices and use installed ones.
+- An audio file sent with `send_media` and `voiceNote: true` is converted by ffmpeg in the same private `speech` folder and deleted after sending. The file comes from the AI's upload, never from a path on your computer.
+
+## Staying linked
+
+WhatsApp counts down to logging out a linked device that never appears online ("Logging out in N days" under Linked devices), even while it is connected. So once a day Relay marks itself online for about three seconds and then offline again. During those seconds your contacts may see you as "online". To turn it off, set `RELAY_PRESENCE_KEEPALIVE=false` (WhatsApp may then ask you to open the linked device again every few weeks).
 
 ## Prompt-injection safeguards
 

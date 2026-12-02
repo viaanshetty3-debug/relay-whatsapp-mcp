@@ -20,7 +20,9 @@ const packageVersion=(()=>{try{return JSON.parse(readFileSync(resolve(root,'pack
 // Pages through the database (500 rows at a time, filtered in SQL) until `offset+limit` rows pass the extra check, instead of loading everything.
 function pagedPermitted(s,filter,{offset,limit},keep){const out=[],want=offset+limit;for(let at=0;out.length<want;at+=500){const page=s.messages({...filter,limit:500,offset:at});for(const m of page)if(keep(m))out.push(m);if(page.length<500)break;}return out.slice(offset,want);}
 export function jid(value) {
-  if(/^\+?\d{7,15}$/.test(value))return value.replace('+','')+'@s.whatsapp.net';
+  // Phone numbers as people write them: "+65 9111 0001", "(555) 010-0001", "+44.20.7946.0000".
+  const phone=String(value).replace(/[\s().-]/g,'');
+  if(/^\+?\d{7,15}$/.test(phone))return phone.replace('+','')+'@s.whatsapp.net';
   if(!/^[\w.+:-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(value))throw new Error('Invalid chat JID. Use list_chats to find the exact ID.');
   return value;
 }
@@ -96,22 +98,30 @@ export class Bridge {
         .filter(c=>JSON.stringify([c.name,c.id]).toLowerCase().includes(query.toLowerCase())).sort((a,b)=>(b.conversationTimestamp||0)-(a.conversationTimestamp||0)).slice(offset,offset+limit);
     });
     add('list_contacts','Search synced contact names and WhatsApp IDs. Returns id, saved name, WhatsApp profile name and verified business name (use get_contact_info for the full contact card).',{query:z.string().default(''),limit,offset},({query,limit,offset})=>s.list('contacts').filter(c=>this.permitted(c.id)&&JSON.stringify([c.id,c.name,c.notify,c.verifiedName]).toLowerCase().includes(query.toLowerCase())).slice(offset,offset+limit).map(c=>Object.fromEntries(Object.entries({id:c.id,name:c.name,notify:c.notify,verifiedName:c.verifiedName}).filter(([,v])=>v))));
-    const filters={chat,query:z.string().default(''),before:z.number().int().optional().describe('Unix timestamp in seconds, exclusive'),after:z.number().int().optional().describe('Unix timestamp in seconds, inclusive'),limit,offset,fromMe:z.boolean().optional()};
-    add('get_messages','Read synced messages, newest first. Reading does not send read receipts. Paginate using offset or before.',filters,a=>s.messages(a).map(clean));
-    add('search_messages','Search synced message text. A chat ID is optional; all permitted chats are searched.',{...filters,chat:chat.optional(),query:z.string().max(65000)},a=>{
-      if(a.chat || !this.config.allowed.size)return s.messages(a).map(clean);
+    const filters={chat,query:z.string().default(''),before:z.number().int().optional().describe('Unix timestamp in seconds, exclusive'),after:z.number().int().optional().describe('Unix timestamp in seconds, inclusive'),limit,offset,fromMe:z.boolean().optional(),sender:chat.optional().describe('Only messages sent by this person: a JID or phone number with country code (find it with list_contacts). Useful in groups: "what did Raj say?"')};
+    const withSender=a=>a.sender?{...a,sender:jid(a.sender)}:a;
+    // Messages just before and after a hit, so the AI sees the conversation, not a lone line.
+    const withContext=(m,n)=>{if(!n)return clean(m);const c=s.around(m.chat,m.id,n,n);return {...clean(m),context:c?{before:c.before.map(clean),after:c.after.map(clean)}:{before:[],after:[]}};};
+    add('get_messages','Read synced messages, newest first. Reading does not send read receipts. Paginate using offset or before. Pass around (a message id) to read the conversation around one message instead, oldest first.',{...filters,around:id.optional().describe('A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)')},a=>{
+      if(a.around){const half=Math.max(1,Math.floor(Math.min(a.limit,100)/2));const c=s.around(a.chat,a.around,half,half);if(!c)throw new Error('Message not found in synced history');return [...c.before,c.message,...c.after].map(clean);}
+      return s.messages(withSender(a)).map(clean);
+    });
+    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)')},a=>{
+      a=withSender(a);
+      if(a.chat || !this.config.allowed.size)return s.messages(a).map(m=>withContext(m,a.context));
       // SQL pages are filtered before applying the requested result offset.
       let scan=0;const found=[];
       while(found.length<a.offset+a.limit){const page=s.messages({...a,limit:500,offset:scan});if(!page.length)break;found.push(...page.filter(m=>this.permitted(m.chat)));scan+=page.length;}
-      return found.slice(a.offset,a.offset+a.limit).map(clean);
+      return found.slice(a.offset,a.offset+a.limit).map(m=>withContext(m,a.context));
     });
     add('wait_updates','Read live messages, edits, receipts, reactions and other events after a cursor. Save the returned cursor for the next call. This does not wake or autonomously run the AI.',{after:z.number().int().min(0).default(0),chat:chat.optional(),timeoutSeconds:z.number().min(0).max(25).default(0),limit},a=>this.wait(a));
-    add('send_message','Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation.',{chat,text,replyTo:id.optional(),requestId:id.optional()},async a=>{
+    add('send_message','Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code')},async a=>{
+      if(a.mentions?.length){const ids=[...new Set(a.mentions.map(jid))];const missing=ids.map(j=>'@'+j.split('@')[0]).filter(tag=>!a.text.includes(tag));a={...a,text:(missing.length?missing.join(' ')+' ':'')+a.text,mentions:ids};}
       const key=a.requestId?'send:'+a.requestId:null;
       if(key){const old=s.kv(key);if(old){if(old.chat!==a.chat || old.text!==a.text || old.replyTo!==a.replyTo)throw new Error('requestId already used with different content');if(old.result)return old.result;throw new Error('Previous attempt is uncertain. Check chat history before sending again.');}}
       const options=a.replyTo?{quoted:w.raw(a.chat,this.message(a.chat,a.replyTo).id)}:{};
       if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo});
-      const result=await w.send(a.chat,{text:a.text},options);
+      const result=await w.send(a.chat,{text:a.text,...(a.mentions?.length?{mentions:a.mentions}:{})},options);
       if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo,result});return result;
     },{write:true});
     add('edit_message','Edit your own text message. WhatsApp controls edit eligibility and time limits.',{chat,id,text},async a=>{
@@ -128,12 +138,19 @@ export class Bridge {
     add('pin_message','Pin a message to the top of its chat for 24 hours, 7 days or 30 days, or unpin it.',{chat,id,pinned:z.boolean().default(true),days:z.union([z.literal(1),z.literal(7),z.literal(30)]).default(7)},async a=>{const m=this.message(a.chat,a.id);await w.send(a.chat,{pin:m.key,type:a.pinned?1:2,time:a.days*86400});s.message({...m,pinned:a.pinned,pinnedUntil:a.pinned?Math.floor(Date.now()/1000)+a.days*86400:undefined});return {id:m.id,pinned:a.pinned};},{write:true,idempotent:true});
     add('delete_message_for_me','Remove a message from this chat for you only (the other people still see it). Works on any message.',{chat,id},async a=>{const m=this.message(a.chat,a.id);try{await w.connected().chatModify?.({deleteForMe:{deleteMedia:false,key:m.key,timestamp:m.timestamp}},a.chat);}catch{}s.deleteMessage(a.chat,a.id);s.event('message.delete',a.chat,{id:a.id,forMe:true});return {status:'removed_for_me'};},{write:true,destructive:true});
     add('forward_message','Forward a synced message to another permitted chat.',{chat,id,to:chat},a=>{a.to=jid(a.to);this.check(a.to,true);return w.send(a.to,{forward:w.raw(a.chat,this.message(a.chat,a.id).id)});},{write:true});
-    add('send_media','Send an image, video, audio or document up to 500 MB. For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.',{chat,base64:z.string().max(Math.ceil(INLINE_MEDIA_LIMIT/3)*4).optional(),fileId:z.string().uuid().optional(),mimeType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(100),filename:z.string().max(200).default('attachment'),caption:z.string().max(4000).default(''),kind:z.enum(['image','video','audio','document'])},a=>{
+    add('send_media','Send an image, video, audio or document up to 500 MB. Audio can go as a playable voice note (voiceNote: true). For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.',{chat,base64:z.string().max(Math.ceil(INLINE_MEDIA_LIMIT/3)*4).optional(),fileId:z.string().uuid().optional(),mimeType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(100),filename:z.string().max(200).default('attachment'),caption:z.string().max(4000).default(''),kind:z.enum(['image','video','audio','document']),voiceNote:z.boolean().default(false).describe('With kind audio: send it as a playable voice note (any audio format; converted to OGG/Opus with ffmpeg)')},async a=>{
       if(!!a.base64===!!a.fileId)throw new Error('Provide exactly one of base64 or fileId');
       let bytes;
       if(a.fileId){const entry=this.mediaFile(a.fileId);if(entry.type!=='upload'||!entry.complete)throw new Error('Upload is incomplete');if(entry.chat!==a.chat)throw new Error('Upload belongs to another chat');if(entry.mimeType!==a.mimeType)throw new Error('MIME type does not match the upload');bytes={url:entry.path};}
       else{if(!/^[A-Za-z0-9+/]*={0,2}$/.test(a.base64))throw new Error('Invalid base64');bytes=Buffer.from(a.base64,'base64');if(bytes.length>INLINE_MEDIA_LIMIT)throw new Error('Use chunked upload for this attachment; files up to 500 MB are supported');}
       if(a.kind!=='document'&&!a.mimeType.startsWith(a.kind+'/'))throw new Error('MIME type does not match the media kind');
+      if(a.voiceNote){
+        if(a.kind!=='audio')throw new Error('voiceNote only works with kind audio');
+        if(!this.speech)throw new Error('Speech is not configured');
+        const note=await this.speech.voiceNote(Buffer.isBuffer(bytes)?bytes:bytes.url);
+        try{return await w.send(a.chat,{audio:{url:note.path},mimetype:note.mimetype,ptt:true,...(note.seconds?{seconds:note.seconds}:{}),...(note.waveform?{waveform:note.waveform}:{})});}
+        finally{note.cleanup?.();}
+      }
       return w.send(a.chat,{[a.kind]:bytes,mimetype:a.mimeType,fileName:a.filename,...(a.kind!=='audio'?{caption:a.caption}:{})});
     },{write:true});
     add('download_media','Download an attachment up to 500 MB. Small files return base64; large files return a private fileId usable with read_media_chunk or analyze_media, without putting the whole file in model context.',{chat,id},a=>{this.message(a.chat,a.id);return this.downloadMedia(a.chat,a.id);});

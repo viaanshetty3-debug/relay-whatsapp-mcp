@@ -9,7 +9,9 @@ export function toSeconds(v) {
   if (v && typeof v === 'object' && 'low' in v) return (v.low >>> 0) + (v.high >>> 0) * 4294967296;
   const n = Number(v); return Number.isFinite(n) ? n : 0;
 }
-const likeText = (text, query) => String(text ?? '').toLowerCase().includes(query.toLowerCase());
+// Case- and accent-insensitive: "cafe" finds "Café", "jose" finds "José".
+export const fold = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const likeText = (text, query) => fold(text).includes(fold(query));
 
 // With a vault (see vault.js), everything that says who or what is encrypted:
 //   - message, chat, contact, event, job, draft and setting contents: AES-256-GCM
@@ -45,7 +47,12 @@ export class Store extends EventEmitter {
       try { this.db.exec('ALTER TABLE messages ADD COLUMN starred INTEGER'); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
       this.pendingStarredBackfill = true;
     }
+    if (!cols.has('sender')) {
+      try { this.db.exec('ALTER TABLE messages ADD COLUMN sender TEXT'); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+      this.pendingSenderBackfill = true;
+    }
     this.db.exec('CREATE INDEX IF NOT EXISTS message_kind ON messages(kind,timestamp)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS message_sender ON messages(chat,sender,timestamp)');
     this.encrypted = this.meta('encryption') === 'v1';
     if (this.encrypted && !vault) throw new Error('This Relay database is encrypted, but no key was given. Your data is safe; Relay needs its key to open it.');
     if (vault && this.encrypted) {
@@ -56,6 +63,12 @@ export class Store extends EventEmitter {
       this.encrypt();
       try { vault.open(this.meta('check'), 'store'); }
       catch { throw new Error("This database was encrypted with a different key, so Relay stopped instead of touching it."); }
+    }
+    if (this.pendingSenderBackfill) {
+      // One time: older databases did not keep the sender in a column, so "messages from one person" could not use it.
+      this.transaction(() => { const set = this.db.prepare('UPDATE messages SET sender=? WHERE chat=? AND id=?');
+        for (const r of this.db.prepare('SELECT chat,id,data FROM messages').iterate()) { try { const m = this.unseal(r.data, 'message'); if (m.sender) set.run(this.h(m.sender), r.chat, r.id); } catch {} } });
+      this.pendingSenderBackfill = false;
     }
     if (this.pendingStarredBackfill) {
       // One time: older databases did not keep "starred" in a column, so the search could not use it.
@@ -130,8 +143,8 @@ export class Store extends EventEmitter {
   getRow(table, id) { const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(this.h(id)); return row && this.unseal(row.data, table); }
   writeMessage(m, replace = true) {
     const enc = !!this.vault;
-    this.db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO messages(chat,id,timestamp,text,data,kind,fromMe,deleted,starred) VALUES(?,?,?,?,?,?,?,?,?)`)
-      .run(this.h(m.chat), m.id, m.timestamp ?? null, enc ? null : (m.text ?? null), this.seal(m, 'message'), m.kind ?? null, m.fromMe ? 1 : 0, m.deleted ? 1 : 0, m.starred ? 1 : 0);
+    this.db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO messages(chat,id,timestamp,text,data,kind,fromMe,deleted,starred,sender) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run(this.h(m.chat), m.id, m.timestamp ?? null, enc ? null : (m.text ?? null), this.seal(m, 'message'), m.kind ?? null, m.fromMe ? 1 : 0, m.deleted ? 1 : 0, m.starred ? 1 : 0, m.sender ? this.h(m.sender) : null);
   }
   // WhatsApp sometimes uses a hidden ID ("…@lid") for a person instead of their phone number.
   // Moves everything stored under one chat ID to another, merging with what's already there.
@@ -182,12 +195,12 @@ export class Store extends EventEmitter {
     if (media) { clauses.push("kind IS NOT NULL AND kind NOT IN ('conversation','extendedTextMessage','protocolMessage','reactionMessage') AND COALESCE(deleted,0)=0"); }
     return this.db.prepare(`SELECT COUNT(*) n FROM messages WHERE ${clauses.join(' AND ')}`).get(...values).n;
   }
-  messages({chat, query='', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all',messageKind,starred,notDeleted=false}={}) {
+  messages({chat, query='', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all',messageKind,starred,notDeleted=false,sender}={}) {
     const clauses = [], values=[];
     if(chat) { clauses.push('chat=?'); values.push(this.h(chat)); }
-    // Encrypted text can't be searched by the database: matching rows are decrypted and filtered below.
-    const scan = !!(query && this.vault);
-    if(query && !scan) { clauses.push("text LIKE ? ESCAPE '\\'"); values.push('%'+query.replace(/[\\%_]/g,'\\$&')+'%'); }
+    // Text is matched here, not by SQLite, so the search is case- and accent-insensitive ("cafe" finds "Café")
+    // and works on encrypted text too. The other filters still narrow the rows in SQL first.
+    const scan = !!query;
     if(mediaOnly){
       const kinds=Object.keys(MEDIA_KINDS).filter(k=>mediaKind==='all'||MEDIA_KINDS[k]===mediaKind);
       clauses.push(`kind IN (${kinds.map(()=>'?').join(',')})`);values.push(...kinds);
@@ -199,6 +212,7 @@ export class Store extends EventEmitter {
     if(before !== undefined) { clauses.push('timestamp<?'); values.push(before); }
     if(after !== undefined) { clauses.push('timestamp>=?'); values.push(after); }
     if(fromMe !== undefined) { clauses.push('COALESCE(fromMe,0)=?'); values.push(Number(fromMe)); }
+    if(sender) { clauses.push('sender=?'); values.push(this.h(sender)); }
     const sql = `SELECT data FROM messages ${clauses.length?'WHERE '+clauses.join(' AND '):''} ORDER BY timestamp DESC,id DESC`;
     if (!scan) return this.db.prepare(sql + ' LIMIT ? OFFSET ?').all(...values,limit,offset).map(r=>this.unseal(r.data, 'message'));
     const out = []; let skipped = 0;
@@ -209,6 +223,15 @@ export class Store extends EventEmitter {
       out.push(m); if (out.length >= limit) break;
     }
     return out;
+  }
+  // The messages just before and after one message in a chat (for "show me the conversation around this").
+  around(chat, id, before = 5, after = 5) {
+    const row = this.db.prepare('SELECT timestamp FROM messages WHERE chat=? AND id=?').get(this.h(chat), id);
+    if (!row) return null;
+    const t = row.timestamp ?? 0, c = this.h(chat);
+    const earlier = before ? this.db.prepare('SELECT data FROM messages WHERE chat=? AND (timestamp<? OR (timestamp=? AND id<?)) ORDER BY timestamp DESC,id DESC LIMIT ?').all(c, t, t, id, before).map(r => this.unseal(r.data, 'message')).reverse() : [];
+    const later = after ? this.db.prepare('SELECT data FROM messages WHERE chat=? AND (timestamp>? OR (timestamp=? AND id>?)) ORDER BY timestamp ASC,id ASC LIMIT ?').all(c, t, t, id, after).map(r => this.unseal(r.data, 'message')) : [];
+    return { before: earlier, message: this.unseal(this.db.prepare('SELECT data FROM messages WHERE chat=? AND id=?').get(c, id).data, 'message'), after: later };
   }
   oldestMessage(chat) {
     const r = this.db.prepare('SELECT data FROM messages WHERE chat=? ORDER BY timestamp ASC,id ASC LIMIT 1').get(this.h(chat));

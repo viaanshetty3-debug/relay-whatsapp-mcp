@@ -156,7 +156,7 @@ $('#sync-off').addEventListener('click',guarded(async()=>{if(!confirm('Turn this
 function paintSetup(){
   const el=$('#setup-banner'),s=state.setup;el.hidden=!s;if(!s)return;
   const todo=(state.profiles||[]).filter(p=>p.state!=='connected');
-  const apps=[['claudeDesktop','claude-desktop','Claude Desktop'],['claudeCode','claude-code','Claude Code']].filter(([key])=>s.aiApps[key]&&!s.here[key]);
+  const apps=[['claudeDesktop','claude-desktop','Claude Desktop'],['claudeCode','claude-code','Claude Code'],['cursor','cursor','Cursor']].filter(([key])=>s.aiApps[key]&&!s.here[key]);
   el.innerHTML='<strong>Welcome back.</strong> This account came from your other computer. To finish on this one: '
     +(todo.length?'link WhatsApp for '+todo.map(p=>`<button class="quiet" data-link="${escape(p.id)}">${escape(p.name)} ↗</button>`).join(' '):'WhatsApp is linked.')
     +apps.map(([,app,label])=>` <button class="quiet" data-app="${app}">Add Relay to ${label} ↗</button>`).join('')
@@ -619,10 +619,12 @@ function renderIntegrations(){
 async function addLocalApp(app){
   const r=await api('/api/local-apps/'+app,{}),out=$('#local-apps-result');out.hidden=false;
   if(app==='claude-desktop')out.textContent=r.changed?`Added. Quit and reopen Claude Desktop, then ask it about your WhatsApp.${r.backup?' Your previous Claude settings were saved next to the file.':''}`:'Claude Desktop is already set up.';
+  else if(app==='cursor')out.textContent=r.changed?`Added. Cursor picks it up within a few seconds (or reopen it), then ask the agent about your WhatsApp.${r.backup?' Your previous Cursor MCP settings were saved next to the file.':''}`:'Cursor is already set up.';
   else out.textContent=!r.installed?'Claude Code isn’t installed on this computer.':r.added?'Added to Claude Code. Start claude and ask about your WhatsApp.':'Claude Code reported a problem: '+(r.error||'unknown');
 }
 $('#add-claude-desktop').onclick=guarded(()=>addLocalApp('claude-desktop'));
 $('#add-claude-code').onclick=guarded(()=>addLocalApp('claude-code'));
+$('#add-cursor').onclick=guarded(()=>addLocalApp('cursor'));
 $('.copy-config').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#claude-config').textContent);toast('Local MCP configuration copied.');});
 $('#copy-url').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#mcp-url').textContent);toast('MCP URL copied');});
 const samples={get_messages:()=>({chat:selected||chats[0]?.id||'15551234567@s.whatsapp.net'}),send_message:()=>({chat:selected||chats[0]?.id||'15551234567@s.whatsapp.net',text:'Hello!'}),search_messages:()=>({query:'meeting'}),wait_updates:()=>({after:state.cursor||0,timeoutSeconds:5}),list_chats:()=>({}),status:()=>({})};

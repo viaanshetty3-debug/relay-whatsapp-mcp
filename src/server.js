@@ -10,7 +10,7 @@ import { Spaces } from './spaces.js';
 import { createCloud } from './cloud.js';
 import { VoiceLibrary } from './voice-library.js';
 import { root } from './config.js';
-import { localServerEntry, addToClaudeDesktop, addToClaudeCode } from './clients.js';
+import { localServerEntry, addToClaudeDesktop, addToClaudeCode, addToCursor } from './clients.js';
 
 // Accepts a Bridge, a Profiles (one account) or a Spaces (several accounts on this computer).
 export function createApp(source,config) {
@@ -93,6 +93,7 @@ export function createApp(source,config) {
     const name=serverName(q.space),entry=localEntry(q.space);
     if(q.params.app==='claude-desktop'){const out=addToClaudeDesktop(config,{name,entry,...(config.claudeDesktopPath?{path:config.claudeDesktopPath}:{})});cloud.noteApp(q.space,'claudeDesktop');return r.json({...out,name});}
     if(q.params.app==='claude-code'){const out=addToClaudeCode(config,{name,entry,...(config.run?{run:config.run}:{})});if(out.added)cloud.noteApp(q.space,'claudeCode');return r.json({...out,name});}
+    if(q.params.app==='cursor'){const out=addToCursor(config,{name,entry,...(config.cursorPath?{path:config.cursorPath}:{})});cloud.noteApp(q.space,'cursor');return r.json({...out,name});}
     r.status(404).json({error:'Unknown app'});
   });
   app.post('/api/connect',async (q,r)=>r.json(await pick(q).wa.start()));

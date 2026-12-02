@@ -157,6 +157,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "sender": {
+          "description": "Only messages sent by this person: a JID or phone number with country code (find it with list_contacts). Useful in groups: \"what did Raj say?\"",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "around": {
+          "description": "A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
@@ -223,6 +235,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "sender": {
+          "description": "Only messages sent by this person: a JID or phone number with country code (find it with list_contacts). Useful in groups: \"what did Raj say?\"",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "context": {
+          "default": 0,
+          "description": "How many messages before and after each hit to include (0-10)",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
         }
       },
       "required": [
@@ -323,6 +348,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "mentions": {
+          "description": "People to @-mention: JIDs or phone numbers with country code",
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 150,
+            "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+          }
         }
       },
       "required": [
@@ -763,6 +799,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "voiceNote": {
+          "default": false,
+          "description": "With kind audio: send it as a playable voice note (any audio format; converted to OGG/Opus with ffmpeg)",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1029,6 +1070,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "sender": {
+          "description": "Only messages sent by this person: a JID or phone number with country code (find it with list_contacts). Useful in groups: \"what did Raj say?\"",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",

@@ -26,6 +26,25 @@ export function callText({video,direction,outcome,durationSecs,group}) {
   const head=`${video?'📹':'📞'} ${direction==='outgoing'?'Outgoing ':direction==='incoming'?'Incoming ':''}${what}`;
   return [head,outcome&&outcome!=='answered'&&outcome!=='ended'?outcome:'',length].filter(Boolean).join(' · ');
 }
+// Business messages with buttons, lists or templates keep their text in other fields; replies to them too.
+export function interactiveText(c) {
+  if (!c || typeof c !== 'object') return '';
+  const t = c.hydratedTemplate || c.hydratedFourRowTemplate || c.fourRowTemplate;
+  const parts = [c.contentText, c.description, c.title, t?.hydratedContentText, t?.hydratedTitleText, c.body?.text, c.header?.title,
+    c.selectedDisplayText, c.footerText, c.footer?.text]
+    .filter(v => typeof v === 'string' && v.trim());
+  const options = [...(c.buttons || []).map(b => b.buttonText?.displayText), ...(c.sections || []).flatMap(x => (x.rows || []).map(r => r.title)),
+    ...(t?.hydratedButtons || []).map(b => b.quickReplyButton?.displayText || b.urlButton?.displayText || b.callButton?.displayText),
+    ...(c.nativeFlowMessage?.buttons || []).map(b => { try { return JSON.parse(b.buttonParamsJson || '{}').display_text; } catch { return ''; } })]
+    .filter(v => typeof v === 'string' && v.trim());
+  const text = [...new Set(parts)].join('\n');
+  return options.length ? `${text}${text ? '\n' : ''}[Options: ${options.join(' | ')}]` : text;
+}
+
+// WhatsApp counts down to logging out a linked device that never shows itself as online, even while it is
+// connected. Relay appears online for a few seconds once a day to prevent that (RELAY_PRESENCE_KEEPALIVE=false turns it off).
+const KEEPALIVE_MS = 24 * 3600 * 1000, KEEPALIVE_FIRST_MS = 60 * 1000, KEEPALIVE_ONLINE_MS = 3000;
+
 export class WhatsApp extends EventEmitter {
   constructor(store,config,library) {
     super(); this.store=store;this.config=config;this.state='disconnected';this.qr=null;this.stopped=true;this.attempt=0;this.lib=library;this.credentialWrites=Promise.resolve();
@@ -81,6 +100,16 @@ export class WhatsApp extends EventEmitter {
     return this.cachedWebVersion||null;
   }
 
+  keepAlive(sock) {
+    clearTimeout(this.keepAliveTimer);
+    if (process.env.RELAY_PRESENCE_KEEPALIVE === 'false') return;
+    const beat = async () => {
+      if (this.sock !== sock || this.stopped) return;
+      try { await sock.sendPresenceUpdate('available'); await new Promise(r => setTimeout(r, KEEPALIVE_ONLINE_MS)); if (this.sock === sock) await sock.sendPresenceUpdate('unavailable'); } catch {}
+      if (this.sock === sock && !this.stopped) { this.keepAliveTimer = setTimeout(beat, KEEPALIVE_MS); this.keepAliveTimer.unref?.(); }
+    };
+    this.keepAliveTimer = setTimeout(beat, KEEPALIVE_FIRST_MS); this.keepAliveTimer.unref?.();
+  }
   async start() {
     if(!this.stopped && ['connecting','connected','pairing'].includes(this.state)) return this.status();
     const invalidSession=this.state==='logged_out' || existsSync(resolve(this.config.dir,'auth-invalid'));
@@ -110,7 +139,7 @@ export class WhatsApp extends EventEmitter {
       on('creds.update',()=>{this.credentialWrites=this.credentialWrites.then(saveCreds);return this.credentialWrites;});
       on('connection.update',async ({connection,qr,lastDisconnect})=>{
         if(qr) { const image=await QRCode.toDataURL(qr);if(this.sock!==sock || this.stopped)return;this.state='pairing';this.qr=image;this.error=null;this.emit('status',this.status()); }
-        if(connection==='open') {this.state='connected';this.qr=null;this.error=null;this.attempt=0;this.emit('status',this.status());try{this.repairStored();}catch{}this.resolveLids().catch(()=>{}).then(()=>{try{this.repairMentions();}catch{}});}
+        if(connection==='open') {this.keepAlive(sock);this.state='connected';this.qr=null;this.error=null;this.attempt=0;this.emit('status',this.status());try{this.repairStored();}catch{}this.resolveLids().catch(()=>{}).then(()=>{try{this.repairMentions();}catch{}});}
         if(connection==='close') {
           await this.credentialWrites;
           if(this.sock!==sock || this.stopped)return;
@@ -237,13 +266,14 @@ export class WhatsApp extends EventEmitter {
     const kind=Object.keys(body).find(k=>!['messageContextInfo','senderKeyDistributionMessage'].includes(k));
     if(!kind)return;
     const content=body[kind];
-    const sender=(m.key.participant&&this.canonical(m.key.participant)) || (m.key.fromMe?this.sock?.user?.id:chat);
+    const sender=String((m.key.participant&&this.canonical(m.key.participant)) || (m.key.fromMe?this.sock?.user?.id:chat) || '').replace(/:\d+@/,'@');
     if(!m.key.fromMe&&m.pushName)this.notePushName(sender,m.pushName);
     const mentioned=(content?.contextInfo?.mentionedJid || []).filter(j=>typeof j==='string');
-    const text=this.withNames(body.conversation || content?.text || content?.caption || content?.name || content?.displayName || '',mentioned);
+    const text=this.withNames(body.conversation || content?.text || content?.caption || content?.name || content?.displayName || interactiveText(content) || '',mentioned);
+    const forwarded=!!content?.contextInfo?.isForwarded;
     const timestamp=Number(m.messageTimestamp || Math.floor(Date.now()/1000));
     const media=mediaInfo({message:body});
-    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
+    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
     const fresh=this.store.message(value);
     const oldChat=this.store.getChat(chat);
     this.store.put('chats',{id:chat,...(!oldChat?.conversationTimestamp || timestamp>=Number(oldChat.conversationTimestamp)?{conversationTimestamp:timestamp,preview:text}:{}),...(!m.key.fromMe&&m.pushName&&!chat.endsWith('@g.us')&&!oldChat?.name?{name:m.pushName}:{})});
@@ -361,5 +391,5 @@ export class WhatsApp extends EventEmitter {
   }
   // Unlinks this device from the WhatsApp account (used when a profile is removed).
   async logout() {const sock=this.sock;if(sock&&this.state==='connected'){try{await sock.logout();}catch{}}await this.stop();}
-  async stop() {this.stopped=true;clearTimeout(this.retry);const sock=this.sock;this.sock=null;sock?.end(new Error('Bridge stopped'));await this.credentialWrites;this.state='disconnected';this.qr=null;this.emit('status',this.status());}
+  async stop() {this.stopped=true;clearTimeout(this.retry);clearTimeout(this.keepAliveTimer);const sock=this.sock;this.sock=null;sock?.end(new Error('Bridge stopped'));await this.credentialWrites;this.state='disconnected';this.qr=null;this.emit('status',this.status());}
 }

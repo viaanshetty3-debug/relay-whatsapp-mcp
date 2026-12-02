@@ -10,6 +10,9 @@
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
 
+<p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/claude-reads-whatsapp.png" alt="Asked &quot;What did I miss on WhatsApp? Is there anything I need to reply to?&quot;, Claude uses Relay's list_chats and get_messages tools and answers: two chats need a reply (Alex wants the project notes; the Weekend crew group is waiting for you to confirm Saturday at 10), one needs nothing, and it has not sent anything." width="760"></p>
+<p align="center"><sub>A real Claude answer through Relay, using the sample chats from <code>npx relay-whatsapp-mcp demo</code>. Claude reads; it only sends when you ask.</sub></p>
+
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/dashboard-demo.gif" alt="The Relay dashboard in demo mode: an inbox of sample chats, opening a conversation, sending a reply, and adding a second WhatsApp profile called Work." width="820"></p>
 <p align="center"><sub>Demo mode with sample chats (<code>npx relay-whatsapp-mcp demo</code>). Your real chats never leave your computer.</sub></p>
 
@@ -19,6 +22,7 @@
 **Ask your AI things like:**
 - *"What did I miss in the family group today? Summarise it in three lines."*
 - *"Find the address Sam sent me last month."*
+- *"What did Raj say in the class group this week?"*
 - *"Transcribe the voice note from Priya and draft a reply. Don't send it yet."*
 - *"Check my Work WhatsApp for anything urgent."*
 - *"Reply to Mum with a short voice note in French."* (voices in 53 languages, downloaded with one click)
@@ -39,10 +43,10 @@ Then:
 
 1. Your browser opens <http://127.0.0.1:8787>. **Create your account** with Google, GitHub or email.
 2. Click **Connect WhatsApp** and scan the QR code from your phone: **WhatsApp → Settings → Linked devices → Link a device**.
-3. Open **Connections** and click **Add to Claude Desktop** or **Add to Claude Code**. This adds Relay to Claude's settings for you.
-4. **Quit and reopen Claude.** Ask it "List my recent WhatsApp chats". From now on Claude starts Relay in the background whenever it needs it; you don't have to start it yourself.
+3. Open **Connections** and click **Add to Claude Desktop**, **Add to Claude Code** or **Add to Cursor**. This adds Relay to that app's settings for you.
+4. **Quit and reopen Claude** (Cursor picks it up by itself). Ask it "List my recent WhatsApp chats". From now on the app starts Relay in the background whenever it needs it; you don't have to start it yourself.
 
-Prefer the terminal for step 3? Run `npx relay-whatsapp-mcp connect` instead. For ChatGPT, see [Connect ChatGPT](#connect-chatgpt).
+Prefer the terminal for step 3? Run `npx relay-whatsapp-mcp connect` instead (it sets up every one of those apps it finds). For Cursor's one-click button, see [Connect Cursor](#connect-cursor); for ChatGPT, see [Connect ChatGPT](#connect-chatgpt).
 
 <details><summary>Prefer to set it up by hand?</summary>
 
@@ -51,6 +55,8 @@ Claude Code: `claude mcp add whatsapp -- npx -y relay-whatsapp-mcp mcp`. Claude 
 ```json
 { "mcpServers": { "whatsapp": { "command": "npx", "args": ["-y", "relay-whatsapp-mcp", "mcp"] } } }
 ```
+
+Cursor: the same block in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project).
 </details>
 
 Try it without a WhatsApp account first: `npx relay-whatsapp-mcp demo` (sample chats). `npx relay-whatsapp-mcp doctor` checks everything; `help` lists all commands. Your private files (`.env`, the WhatsApp session, data) live in `~/.relay-whatsapp-mcp`, never inside npm's folders; set `RELAY_HOME` to change that. If Claude Desktop reports that `npx` was not found, put the full path from `which npx` (`where npx` on Windows) in `"command"`. To run Relay at login, install it permanently with `npm install -g relay-whatsapp-mcp`, then run `relay-whatsapp-mcp autostart`. The optional Cloudflare relay (Claude on your phone, failover) is deployed from a clone: see the [5-minute quickstart](#5-minute-quickstart).
@@ -241,6 +247,21 @@ Each template has instructions for installing it by hand at the top. Logs go to 
    Its `wrangler.toml` links it straight to the `whatsapp-relay` Worker with a service binding: Cloudflare doesn't let one Worker call another on the same account by its public URL. If your relay is hosted elsewhere, delete the `[[services]]` block. Add the resulting `https://whatsapp-claude.<you>.workers.dev` address as `CLAUDE_DOORWAY_URL` in `.env`, then run `npm run setup -- --print`.
 3. In **claude.ai → Settings → Connectors → Add custom connector**, use the printed URL, choose *No sign-in*, and add the request header `x-api-key`.
 
+### Connect Cursor
+
+<a href="https://cursor.com/install-mcp?name=whatsapp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInJlbGF5LXdoYXRzYXBwLW1jcCIsIm1jcCJdfQ%3D%3D"><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add Relay to Cursor" height="32"></a>
+
+1. Run `npx relay-whatsapp-mcp` once, create your account and link WhatsApp (steps 1–2 of the [Quickstart](#quickstart-with-npx)).
+2. Add Relay to Cursor, whichever way is easiest:
+   - **Dashboard:** Connections → **Add to Cursor**. Best choice: it writes full paths, so it works even when Cursor can't find `npx`.
+   - **The button above:** Cursor asks you to confirm, then installs the server.
+   - **Terminal:** `npx relay-whatsapp-mcp connect`.
+   - **By hand:** put the JSON from [Prefer to set it up by hand?](#quickstart-with-npx) in `~/.cursor/mcp.json`.
+3. In Cursor, open **Settings → MCP** (called *Tools & MCP* in some versions): **whatsapp** should be listed and switched on, with its tools.
+4. Ask the agent *"What did I miss in the family group today?"*. Cursor asks before each tool call unless you allow it; for reading only, start Relay with `READ_ONLY=true`.
+
+If Cursor shows the server as failing with "npx: command not found" or "spawn npx ENOENT", use the dashboard's **Add to Cursor**: Cursor, like other desktop apps, doesn't always load your terminal's `PATH`. Several WhatsApp accounts? Switch account in the dashboard and click **Add to Cursor** again: each account gets its own entry (`whatsapp`, `whatsapp-<account>`).
+
 ### Connect ChatGPT
 
 ChatGPT runs on OpenAI's servers, so it can't reach a Relay that only runs on your computer, and its custom connectors can't send the relay's client key. It connects to the bridge itself, over HTTPS, and signs in with OAuth (built into the bridge).
@@ -283,12 +304,12 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `status` | 🟢 | Connection state, live event cursor, counts and capabilities |
 | `list_chats` | 🟢 | Chats with names, unread counts, previews and exact chat IDs (JIDs) |
 | `list_contacts` | 🟢 | Search contact names and WhatsApp IDs |
-| `get_messages` | 🟢 | Read messages newest first, with pagination; never sends read receipts |
-| `search_messages` | 🟢 | Literal text search across one chat or every permitted chat |
+| `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Never sends read receipts |
+| `search_messages` | 🟢 | Text search across one chat or every permitted chat, ignoring case and accents; `context` adds the messages just before and after each hit; `sender` narrows it to one person |
 | `wait_updates` | 🟢 | Live messages, edits, receipts, reactions and presence after a durable cursor |
 | `export_chat` | 🟢 | Export a page of history as JSON or plain text |
 | **Sending and changing messages** | | |
-| `send_message` | 🟡 | Send a text or reply; `requestId` de-duplicates retries |
+| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions`; `requestId` de-duplicates retries |
 | `edit_message` | 🔴 | Edit your own text message (WhatsApp time limits apply) |
 | `delete_message` | 🔴 | Delete your own message for everyone |
 | `react_message` | 🟡 | Add or remove an emoji reaction |
@@ -313,7 +334,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `delete_cached_media` | ⚪ | Remove a cached download or upload (doesn't touch WhatsApp) |
 | `create_media_upload` | 🟡 | Start a chunked upload for sending a file up to 500 MB |
 | `upload_media_chunk` | 🟡 | Append up to 1 MB to an upload (safe to retry at the same offset) |
-| `send_media` | 🟡 | Send an image, video, audio or document |
+| `send_media` | 🟡 | Send an image, video, audio or document; `voiceNote: true` sends an audio file (mp3, m4a, wav...) as a playable voice note |
 | **Groups, presence and chat settings** | | |
 | `get_contact_info` | 🟢 | A person's Contact info page: saved and WhatsApp names, number, About, photo, business details, blocked, mute/disappearing settings, starred and media counts, groups in common |
 | `edit_contact` | 🟡 | Save or rename a contact (first name, last name, username; optionally save to the phone) |

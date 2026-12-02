@@ -149,4 +149,21 @@ export class Speech {
       return {path:out,seconds:Number.isFinite(seconds)?seconds:undefined,waveform:await waveformOf(out),mimetype:'audio/ogg; codecs=opus',engine,cleanup};
     }catch(e){cleanup();throw e;}
   }
+  // Turn an audio file the user already has (mp3, m4a, wav, ogg...) into a playable WhatsApp voice note.
+  // input is a Buffer or a path to a private file Relay owns (an upload); never a path the AI chose.
+  async voiceNote(input){
+    if(!this.dir)throw new Error('Speech storage is not configured');
+    mkdirSync(this.dir,{recursive:true,mode:0o700});this.prune();
+    if(this.demo){const path=resolve(this.dir,randomUUID()+'.ogg');writeFileSync(path,'OggS practice voice note',{mode:0o600});return {path,seconds:1,mimetype:'audio/ogg; codecs=opus',cleanup:()=>rmSync(path,{force:true})};}
+    if(!await this.has(this.ffmpeg,['-version']))throw new Error('ffmpeg is needed to send audio as a voice note. Run Enable Media Analysis.command (or install ffmpeg), or send it as a plain audio file.');
+    const base=resolve(this.dir,randomUUID()),source=Buffer.isBuffer(input)?base+'.in':input,out=base+'.ogg';
+    const cleanup=()=>{for(const f of [Buffer.isBuffer(input)?source:null,out])if(f)try{rmSync(f,{force:true});}catch{}};
+    try{
+      if(Buffer.isBuffer(input))writeFileSync(source,input,{mode:0o600});
+      await run(this.ffmpeg,['-v','error','-nostdin','-y','-i',source,'-vn','-ac','1','-ar','48000','-c:a','libopus','-b:a','32k','-application','voip',out]);
+      if(!existsSync(out)||statSync(out).size<100)throw new Error('That file has no audio ffmpeg could read');
+      let seconds;try{seconds=Math.max(1,Math.round(parseFloat(await run(this.ffprobe,['-v','error','-show_entries','format=duration','-of','csv=p=0',out],{timeout:15000}))));}catch{}
+      return {path:out,seconds:Number.isFinite(seconds)?seconds:undefined,waveform:await waveformOf(out),mimetype:'audio/ogg; codecs=opus',cleanup};
+    }catch(e){cleanup();throw e;}
+  }
 }
