@@ -14,6 +14,7 @@
 - Not included: placing or answering calls and live call audio. WhatsApp's own apps can do it, but the library Relay uses (Baileys) cannot, and reverse-engineering the call system would risk a ban. Voice notes are the supported way to talk.
 
 ### Fixed
+- **WhatsApp stopped connecting (error 405) from 2026-11-30**, because WhatsApp now rejects the WhatsApp Web version built into Baileys. Relay now connects with the live version (asked from web.whatsapp.com, falling back to the built-in one).
 - `list_chats` and `list_contacts` no longer return raw internal rows (message secrets, media keys, tokens, identity keys, thumbnails). Chats return `id`, `name`, `unreadCount`, `conversationTimestamp` and `preview`; contacts return `id`, `name`, `notify` and `verifiedName` (only the fields that have a value).
 - `list_starred`, `list_links`, `list_calls` and the counts in `get_contact_info` filter in the database instead of loading up to 100,000 messages into memory. Older databases get a one-time, automatic upgrade (a `starred` column).
 - The MCP server reported version 1.1.0; it now reports the real package version. `status` counts `list_profiles`, so it agrees with the 60 tools clients see.
@@ -22,6 +23,7 @@
 - The × button in dashboard dialogs did nothing (the page's security policy blocks inline click handlers); it works now.
 
 ### Changed
+- **Automatic WhatsApp library updates.** A daily job checks for a new Baileys release; when one passes lint and every test, it is released on its own as the next minor version (for example 1.5.0 → 1.6.0). A failing update, or a new major Baileys version, opens an issue instead of releasing.
 - **Passwords need at least 10 characters** (was 12), on the server and in every password field.
 - README: step-by-step quick start and a Connect ChatGPT section.
 - Tests no longer hang on Windows when a folder is still open; CI jobs have time limits.

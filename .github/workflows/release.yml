@@ -3,22 +3,136 @@ name: Release
 # Publishes to npm and the MCP Registry when a version tag (for example v1.3.0) is pushed.
 # No tokens are stored: npm and the registry trust this workflow through GitHub's OIDC login
 # ("trusted publishing"), which is set up once on npmjs.com.
+#
+# Automatic Baileys updates: every day this workflow checks npm for a newer Baileys (the WhatsApp
+# library). When there is one, it pins it, runs lint and all tests, bumps Relay's minor version
+# (1.5.0 → 1.6.0), commits, tags and publishes, all in this one workflow (a tag pushed by a workflow
+# does not start other workflows, and npm only trusts this file). If the tests fail, or Baileys
+# changes its major version, nothing is released and an issue is opened instead.
 
 on:
   push:
     tags: ['v*']
-  # Manual run: publishes only to the MCP Registry (for when npm was published but the registry step failed).
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'registry-only: publish the current version to the MCP Registry. check-baileys: run the Baileys update check now.'
+        type: choice
+        options: [registry-only, check-baileys]
+        default: registry-only
 
 permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  baileys-update:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'check-baileys')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Is there a newer Baileys?
+        id: check
+        run: |
+          result="$(node scripts/baileys-update.mjs check)"
+          echo "$result"
+          echo "update=$(node -p "JSON.parse(process.argv[1]).update" "$result")" >> "$GITHUB_OUTPUT"
+          echo "major=$(node -p "JSON.parse(process.argv[1]).major" "$result")" >> "$GITHUB_OUTPUT"
+          echo "latest=$(node -p "JSON.parse(process.argv[1]).latest" "$result")" >> "$GITHUB_OUTPUT"
+          echo "current=$(node -p "JSON.parse(process.argv[1]).current" "$result")" >> "$GITHUB_OUTPUT"
+
+      - name: New major version, needs a person
+        if: steps.check.outputs.update == 'true' && steps.check.outputs.major == 'true'
+        run: |
+          title="Baileys ${{ steps.check.outputs.latest }} is out (major update, not released automatically)"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --title "$title" --body "Relay pins Baileys ${{ steps.check.outputs.current }}. A new major version can change how Relay talks to WhatsApp, so the daily update job did not release it. Update it by hand, test it on a real WhatsApp account, then release."
+          fi
+
+      - name: Update Baileys and bump Relay's minor version
+        id: apply
+        if: steps.check.outputs.update == 'true' && steps.check.outputs.major == 'false'
+        run: |
+          result="$(node scripts/baileys-update.mjs apply "${{ steps.check.outputs.latest }}")"
+          echo "$result"
+          echo "relay=$(node -p "JSON.parse(process.argv[1]).relay" "$result")" >> "$GITHUB_OUTPUT"
+          npm install --no-audit --no-fund
+
+      - name: Lint and tests with the new Baileys
+        id: tests
+        if: steps.apply.outcome == 'success'
+        continue-on-error: true
+        run: |
+          npm run lint
+          npm test
+
+      - name: Tests failed, open an issue
+        if: steps.tests.outcome == 'failure'
+        run: |
+          title="Baileys ${{ steps.check.outputs.latest }} breaks Relay's tests (not released)"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --title "$title" --body "The daily update job tried Baileys ${{ steps.check.outputs.latest }} (pinned: ${{ steps.check.outputs.current }}) and lint or tests failed, so nothing was released. Log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
+          exit 1
+
+      - name: Commit, tag and push
+        id: release
+        if: steps.tests.outcome == 'success'
+        run: |
+          tag="v${{ steps.apply.outputs.relay }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag $tag already exists; not releasing again."; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json server.json CHANGELOG.md
+          git commit -m "Release ${tag#v}: Baileys ${{ steps.check.outputs.current }} → ${{ steps.check.outputs.latest }} (automatic)"
+          git tag "$tag"
+          git push origin HEAD "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: baileys-update
+    # Runs for a pushed tag, a manual registry-only run, or a release the Baileys job just tagged.
+    if: >-
+      always() && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'registry-only') ||
+        needs.baileys-update.outputs.tag != ''
+      )
+    runs-on: ubuntu-latest
+    env:
+      FULL: ${{ github.event_name == 'push' || needs.baileys-update.outputs.tag != '' }}
+      TAG: ${{ needs.baileys-update.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.baileys-update.outputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -29,9 +143,9 @@ jobs:
       - run: npm install -g npm@11
 
       - name: Tag must match package.json and server.json
-        if: github.event_name == 'push'
+        if: env.FULL == 'true'
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           pkg="$(node -p "require('./package.json').version")"
           srv="$(node -p "require('./server.json').version")"
           if [ "$tag" != "$pkg" ] || [ "$tag" != "$srv" ]; then
@@ -39,14 +153,14 @@ jobs:
           fi
 
       - run: npm ci
-        if: github.event_name == 'push'
+        if: env.FULL == 'true'
       - run: npm run lint
-        if: github.event_name == 'push'
+        if: env.FULL == 'true'
       - run: npm test
-        if: github.event_name == 'push'
+        if: env.FULL == 'true'
 
       - name: Publish to npm
-        if: github.event_name == 'push'
+        if: env.FULL == 'true'
         run: npm publish --provenance --access public
 
       - name: Publish to the MCP Registry

@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Automatic Baileys updates, used by the daily job in .github/workflows/release.yml.
+//
+//   node scripts/baileys-update.mjs check          prints JSON: {current, latest, update, major}
+//   node scripts/baileys-update.mjs apply <ver>    pins Baileys <ver>, bumps Relay's minor version
+//                                                  (package.json + server.json) and adds a changelog entry
+//
+// "update" is true only when npm's `latest` Baileys is newer than the pinned one. "major" is true when
+// the major version changes (for example 7 → 8): the workflow then opens an issue instead of releasing.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const PKG = '@whiskeysockets/baileys';
+const readJson = file => JSON.parse(readFileSync(resolve(ROOT, file), 'utf8'));
+const writeJson = (file, data) => writeFileSync(resolve(ROOT, file), JSON.stringify(data, null, 2) + '\n');
+
+// Semver comparison with prereleases: 7.0.0 > 7.0.0-rc14 > 7.0.0-rc9.
+export function compare(a, b) {
+  const parse = v => { const [main, pre] = String(v).replace(/^[^\d]*/, '').split('-', 2); return { nums: main.split('.').map(Number), pre }; };
+  const x = parse(a), y = parse(b);
+  for (let i = 0; i < 3; i++) if ((x.nums[i] || 0) !== (y.nums[i] || 0)) return (x.nums[i] || 0) < (y.nums[i] || 0) ? -1 : 1;
+  if (!x.pre && !y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  const px = x.pre.split('.'), py = y.pre.split('.');
+  for (let i = 0; i < Math.max(px.length, py.length); i++) {
+    if (px[i] === undefined) return -1;
+    if (py[i] === undefined) return 1;
+    const [, ax, an] = px[i].match(/^(\D*)(\d*)$/) || [, px[i], ''], [, bx, bn] = py[i].match(/^(\D*)(\d*)$/) || [, py[i], ''];
+    if (ax !== bx) return ax < bx ? -1 : 1;
+    if (Number(an || 0) !== Number(bn || 0)) return Number(an || 0) < Number(bn || 0) ? -1 : 1;
+  }
+  return 0;
+}
+
+export const nextMinor = version => { const [major, minor] = version.split('.').map(Number); return `${major}.${minor + 1}.0`; };
+
+export function check(current, latest) {
+  const update = compare(latest, current) > 0;
+  return { current, latest, update, major: update && parseInt(latest) !== parseInt(current) };
+}
+
+export function apply(version, { today = new Date().toISOString().slice(0, 10) } = {}) {
+  const pkg = readJson('package.json');
+  const before = pkg.dependencies[PKG];
+  pkg.dependencies[PKG] = version;
+  const relay = nextMinor(pkg.version);
+  pkg.version = relay;
+  writeJson('package.json', pkg);
+  const server = readJson('server.json');
+  server.version = relay;
+  for (const p of server.packages || []) if (p.identifier === pkg.name || p.version) p.version = relay;
+  writeJson('server.json', server);
+  const log = readFileSync(resolve(ROOT, 'CHANGELOG.md'), 'utf8');
+  const entry = `## ${relay} — ${today}\n\n### Changed\n- **WhatsApp library updated:** Baileys ${before} → ${version}. Released automatically after all tests passed; nothing else changed.\n\n`;
+  writeFileSync(resolve(ROOT, 'CHANGELOG.md'), log.replace(/^(# Changelog\n\n)/, `$1${entry}`));
+  return { relay, before, after: version };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, version] = process.argv.slice(2);
+  if (command === 'check') {
+    const current = readJson('package.json').dependencies[PKG];
+    const latest = execFileSync('npm', ['view', PKG, 'dist-tags.latest'], { encoding: 'utf8', shell: process.platform === 'win32' }).trim();
+    console.log(JSON.stringify(check(current, latest)));
+  } else if (command === 'apply' && version) {
+    console.log(JSON.stringify(apply(version)));
+  } else {
+    console.error('Usage: node scripts/baileys-update.mjs check | apply <version>');
+    process.exitCode = 1;
+  }
+}
