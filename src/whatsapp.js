@@ -65,6 +65,18 @@ export class WhatsApp extends EventEmitter {
     if(existsSync(resolve(this.config.dir,'auth-invalid')))return false;
     try{return hasLinkedCredentials(JSON.parse(readAuthFile(resolve(this.config.dir,'auth'),'creds.json',this.store.vault)));}catch{return false;}
   }
+  // The live WhatsApp Web revision, remembered for an hour once found; null means "use the library's default".
+  async webVersion(){
+    if(this.cachedWebVersion&&Date.now()-this.webVersionAt<3600000)return this.cachedWebVersion;
+    try{
+      const fetchVersion=this.lib.fetchLatestWaWebVersion;
+      if(typeof fetchVersion!=='function')return null;
+      const result=await fetchVersion({signal:AbortSignal.timeout(10000)});
+      if(result?.isLatest&&Array.isArray(result.version)){this.cachedWebVersion=result.version;this.webVersionAt=Date.now();}
+    }catch{}
+    return this.cachedWebVersion||null;
+  }
+
   async start() {
     if(!this.stopped && ['connecting','connected','pairing'].includes(this.state)) return this.status();
     const invalidSession=this.state==='logged_out' || existsSync(resolve(this.config.dir,'auth-invalid'));
@@ -84,7 +96,10 @@ export class WhatsApp extends EventEmitter {
       sealAuthFolder(authDir,this.store.vault);
       const {state,saveCreds}=this.store.vault?await useEncryptedAuthState(authDir,this.store.vault,this.lib):await useMultiFileAuthState(authDir);
       const logger=pino({level:'silent'});
-      const sock=makeWASocket({auth:{creds:state.creds,keys:makeCacheableSignalKeyStore(state.keys,logger)},logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,syncFullHistory:true,
+      // WhatsApp rejects outdated WhatsApp Web versions with 405 (it did on 2026-11-30), so connect with
+      // the live revision when web.whatsapp.com answers, and fall back to the library's built-in one.
+      const version=await this.webVersion();
+      const sock=makeWASocket({auth:{creds:state.creds,keys:makeCacheableSignalKeyStore(state.keys,logger)},logger,browser:Browsers.ubuntu('Chrome'),markOnlineOnConnect:false,syncFullHistory:true,...(version?{version}:{}),
         getMessage:async key=>this.raw(this.canonical(key.remoteJid),key.id)?.message});
       this.sock=sock;
       const on=(name,fn)=>sock.ev.on(name,(...args)=>{if(this.sock!==sock || this.stopped)return;Promise.resolve().then(()=>{if(this.sock!==sock || this.stopped)return;return fn(...args);}).catch(e=>{this.error=e.message;this.emit('status',this.status());});});

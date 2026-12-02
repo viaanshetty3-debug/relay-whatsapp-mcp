@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 — 2026-12-02
+
+### Fixed
+- **WhatsApp stopped connecting (error 405) from 2026-11-30.** WhatsApp now rejects the WhatsApp Web version built into the WhatsApp library. Relay now connects with the live version (asked from web.whatsapp.com, falling back to the built-in one).
+
+### Changed
+- WhatsApp library (Baileys) updated from 7.0.0-rc14 to the stable 7.0.0.
+
 ## 1.4.0 — 2026-11-22
 
 ### Added
