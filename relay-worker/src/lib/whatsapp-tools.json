@@ -359,6 +359,11 @@
             "maxLength": 150,
             "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
           }
+        },
+        "linkPreview": {
+          "default": true,
+          "description": "Show a preview card (title, description, picture) under the first link, like the WhatsApp app does",
+          "type": "boolean"
         }
       },
       "required": [
@@ -791,7 +796,8 @@
             "image",
             "video",
             "audio",
-            "document"
+            "document",
+            "sticker"
           ]
         },
         "profile": {
@@ -2760,6 +2766,123 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "choose_option",
+    "description": "Tap a button or pick a list option in a business message (an order, booking or delivery message with choices). Without option, lists the choices. option is a number from that list or the option's text. Link, call and copy buttons are listed with their link, number or code; they send nothing to the business.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "option": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "chat",
+        "id"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "labels",
+    "description": "WhatsApp Business labels (WhatsApp Business accounts only). action list shows labels and the chats/messages that carry them; create, rename, recolor and delete change labels; add and remove put a label on a chat, or on one message when id is given.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "create",
+            "rename",
+            "recolor",
+            "delete",
+            "add",
+            "remove"
+          ]
+        },
+        "label": {
+          "description": "Label id or name (for create: the new name)",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "name": {
+          "description": "New name (rename)",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "color": {
+          "description": "Color number 0-19",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 19
+        },
+        "chat": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+        },
+        "id": {
+          "description": "Message id, to label one message",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
       "openWorldHint": true
     },
     "execution": {

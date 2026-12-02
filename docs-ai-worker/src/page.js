@@ -8,7 +8,7 @@ const STARTERS = [
   'How do I set up failover with a standby computer, and how fast is it?',
   'How do I run relay-whatsapp-mcp doctor?',
   'How do I connect Relay to Claude Desktop?',
-  'Which of the 60 tools can send or change messages?',
+  'Which of the 62 tools can send or change messages?',
   'What are the security risks of using Relay?',
 ];
 
@@ -107,7 +107,7 @@ export function renderPage(guide) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Relay Help</title>
-<meta name="description" content="Help for relay-whatsapp-mcp: troubleshooting guide and a free AI assistant for setup, failover, the 60 WhatsApp MCP tools and security.">
+<meta name="description" content="Help for relay-whatsapp-mcp: troubleshooting guide and a free AI assistant for setup, failover, the 62 WhatsApp MCP tools and security.">
 <link rel="stylesheet" href="/style.css?v=${ASSET_VERSION}">
 </head>
 <body>
@@ -123,7 +123,7 @@ export function renderPage(guide) {
   <main>
     <section class="hero">
       <h1>Get Relay working</h1>
-      <p>Relay gives Claude and ChatGPT your WhatsApp as 60 MCP tools. Most problems are solved by the checks below. For anything else, ask Relay AI: it answers from the docs, free, with no login.</p>
+      <p>Relay gives Claude and ChatGPT your WhatsApp as 62 MCP tools. Most problems are solved by the checks below. For anything else, ask Relay AI: it answers from the docs, free, with no login.</p>
       <pre><code>npx relay-whatsapp-mcp doctor    # checks your install and says what to fix</code></pre>
     </section>
     <section id="troubleshooting" aria-labelledby="t-title">
@@ -150,7 +150,7 @@ export function renderPage(guide) {
   <div id="chat-body" class="drawer-body">
     <div id="log" aria-live="polite"></div>
     <div id="starters" class="starters">
-      <p class="muted">Ask anything about setup, failover, the 60 tools or security. Try:</p>
+      <p class="muted">Ask anything about setup, failover, the 62 tools or security. Try:</p>
       ${STARTERS.map(q => `<button type="button" class="starter" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('\n      ')}
     </div>
   </div>

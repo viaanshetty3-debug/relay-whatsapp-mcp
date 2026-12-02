@@ -29,14 +29,14 @@ function fixture(t,options={}){
   const owner=body=>broker.handle(request('/mcp',body,{'oai-authenticated-user-email':'owner@example.test'}));
   return {db,env,catalog,broker,request,owner};
 }
-test('private relay discovery exposes all 60 real schemas and rejects unauthorized accounts',async t=>{
+test('private relay discovery exposes all 62 real schemas and rejects unauthorized accounts',async t=>{
   const {broker,request,owner,catalog,env}=fixture(t);
   assert.equal((await broker.handle(request('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'}))).status,403);
   assert.equal((await broker.handle(request('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},{'oai-authenticated-user-email':'someone-else@example.test'}))).status,403);
-  const result=await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json();assert.equal(result.result.tools.length,60);assert.deepEqual(result.result.tools,catalog);
+  const result=await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json();assert.equal(result.result.tools.length,62);assert.deepEqual(result.result.tools,catalog);
   assert.ok(result.result.tools.find(t=>t.name==='analyze_media').inputSchema.properties.mode.enum.includes('cache'));
   const claude=await broker.handle(request('/mcp',{jsonrpc:'2.0',id:2,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(claude.status,200);
-  const external=await broker.handle(request('/whatsapp/mcp',{jsonrpc:'2.0',id:3,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(external.status,200);assert.equal((await external.json()).result.tools.length,60);
+  const external=await broker.handle(request('/whatsapp/mcp',{jsonrpc:'2.0',id:3,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(external.status,200);assert.equal((await external.json()).result.tools.length,62);
   assert.equal((await owner(null)).status,400);
 });
 test('Mac agent and hosted relay forward a harmless MCP call with encrypted queue records and no duplicate execution',async t=>{

@@ -191,6 +191,9 @@ export class WhatsApp extends EventEmitter {
       on('messages.delete',value=>{
         if(value.keys)for(const k of value.keys){const key={...k,remoteJid:this.canonical(k.remoteJid)};const old=this.store.getMessage(key.remoteJid,key.id);if(old)this.store.message({...old,deleted:true});if(this.permitted(key.remoteJid))this.store.event('message.delete',key.remoteJid,{id:key.id});}
       });
+      // WhatsApp Business labels: names and colors, and which chats and messages carry them.
+      on('labels.edit',label=>this.noteLabel(label));
+      on('labels.association',({type,association})=>this.noteLabelAssociation(type,association));
       for(const type of ['messages.reaction','message-receipt.update','presence.update','groups.update','group-participants.update'])on(type,value=>{
         const items=Array.isArray(value)?value:[value];
         for(const item of items){const chat=this.canonical(item.key?.remoteJid || item.id);if(chat && this.permitted(chat)){this.store.event(type,chat,item);if(type==='message-receipt.update')this.noteReceipt(chat,item);}}
@@ -348,6 +351,30 @@ export class WhatsApp extends EventEmitter {
     this.storeCall(chat,c.id,Math.floor(Date.now()/1000),{...base,outcome:'declined'},true);
     const key='auto-decline:'+chat,last=Number(this.store.kv(key)||0),now=Date.now();
     if(now-last>600000){this.store.kv(key,now);await this.send(chat,{text:settings.autoDeclineMessage});} // one text per caller per 10 minutes
+  }
+  // ----- WhatsApp Business labels -----
+  labels() { return this.store.kv('labels') || {}; }
+  noteLabel(l) {
+    if(!l?.id)return;const all=this.labels();
+    all[l.id]={...(all[l.id]||{}),id:String(l.id),name:l.name ?? all[l.id]?.name ?? '',color:l.color ?? all[l.id]?.color ?? 0,deleted:!!l.deleted,...(l.predefinedId?{predefinedId:String(l.predefinedId)}:{})};
+    this.store.kv('labels',all);this.store.event('label',null,{label:all[l.id]});
+  }
+  noteLabelAssociation(type,a) {
+    if(!a?.labelId||!a.chatId)return;
+    const all=this.store.kv('label-links') || {},chat=this.canonical(a.chatId),key=a.messageId?`${chat} ${a.messageId}`:chat;
+    const set=new Set(all[a.labelId] || []);type==='remove'?set.delete(key):set.add(key);all[a.labelId]=[...set];
+    this.store.kv('label-links',all);
+  }
+  labelLinks() { return this.store.kv('label-links') || {}; }
+  // The phone's app: "smba"/"smbi" is WhatsApp Business (Android/iPhone); labels exist only there.
+  business() { const p=this.sock?.authState?.creds?.platform;return p?String(p).startsWith('smb'):undefined; }
+  // Send a message WhatsApp's own format describes but Baileys' sendMessage doesn't build (list and
+  // interactive replies), quoting the message it answers.
+  async sendProto(chat,message,quoted) {
+    const sock=this.connected();
+    const m=this.lib.generateWAMessageFromContent(chat,message,{userJid:sock.user.id,...(quoted?{quoted}:{})});
+    await sock.relayMessage(chat,m.message,{messageId:m.key.id});
+    this.ingest(m,true);return {id:m.key.id,chat,key:m.key,status:'submitted'};
   }
   connected() { if(this.state!=='connected' || !this.sock)throw new Error('WhatsApp is not connected. Pair it in the dashboard first.');return this.sock; }
   // Remembers who got and who read one of your messages, for "Info" in the dashboard.

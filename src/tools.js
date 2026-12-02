@@ -1,11 +1,15 @@
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { root } from './config.js';
 import { offeredTools } from './toolsets.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { publicMessage, mediaInfo, mediaThumbnail, mediaToolResult,MEDIA_LIMIT,INLINE_MEDIA_LIMIT,MEDIA_CHUNK_SIZE } from './media.js';
 import { MediaFiles } from './media-files.js';
+import { linkPreview, firstUrl } from './link-preview.js';
+import { makeSticker } from './sticker.js';
+import { optionsOf, pickOption, replyFor } from './options.js';
 import { toSeconds } from './store.js';
 import { MediaAnalysis } from './media-analysis.js';
 import { Speech, MAX_SPEECH_TOTAL, SPEEDS, splitForSpeech } from './speech.js';
@@ -115,13 +119,16 @@ export class Bridge {
       return found.slice(a.offset,a.offset+a.limit).map(m=>withContext(m,a.context));
     });
     add('wait_updates','Read live messages, edits, receipts, reactions and other events after a cursor. Save the returned cursor for the next call. This does not wake or autonomously run the AI.',{after:z.number().int().min(0).default(0),chat:chat.optional(),timeoutSeconds:z.number().min(0).max(25).default(0),limit},a=>this.wait(a));
-    add('send_message','Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code')},async a=>{
+    add('send_message','Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code'),linkPreview:z.boolean().default(true).describe('Show a preview card (title, description, picture) under the first link, like the WhatsApp app does')},async a=>{
       if(a.mentions?.length){const ids=[...new Set(a.mentions.map(jid))];const missing=ids.map(j=>'@'+j.split('@')[0]).filter(tag=>!a.text.includes(tag));a={...a,text:(missing.length?missing.join(' ')+' ':'')+a.text,mentions:ids};}
       const key=a.requestId?'send:'+a.requestId:null;
       if(key){const old=s.kv(key);if(old){if(old.chat!==a.chat || old.text!==a.text || old.replyTo!==a.replyTo)throw new Error('requestId already used with different content');if(old.result)return old.result;throw new Error('Previous attempt is uncertain. Check chat history before sending again.');}}
       const options=a.replyTo?{quoted:w.raw(a.chat,this.message(a.chat,a.replyTo).id)}:{};
       if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo});
-      const result=await w.send(a.chat,{text:a.text,...(a.mentions?.length?{mentions:a.mentions}:{})},options);
+      // null tells the library not to build a preview itself; Relay's own fetcher refuses private addresses.
+      const hasLink=!!firstUrl(a.text);
+      const preview=hasLink&&a.linkPreview&&!this.config.demo?(await linkPreview(a.text,{thumbnail:this.wa?.lib?.extractImageThumb?b=>this.wa.lib.extractImageThumb(b,192):undefined}))||null:null;
+      const result=await w.send(a.chat,{text:a.text,...(a.mentions?.length?{mentions:a.mentions}:{}),...(hasLink?{linkPreview:preview}:{})},options);
       if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo,result});return result;
     },{write:true});
     add('edit_message','Edit your own text message. WhatsApp controls edit eligibility and time limits.',{chat,id,text},async a=>{
@@ -138,11 +145,16 @@ export class Bridge {
     add('pin_message','Pin a message to the top of its chat for 24 hours, 7 days or 30 days, or unpin it.',{chat,id,pinned:z.boolean().default(true),days:z.union([z.literal(1),z.literal(7),z.literal(30)]).default(7)},async a=>{const m=this.message(a.chat,a.id);await w.send(a.chat,{pin:m.key,type:a.pinned?1:2,time:a.days*86400});s.message({...m,pinned:a.pinned,pinnedUntil:a.pinned?Math.floor(Date.now()/1000)+a.days*86400:undefined});return {id:m.id,pinned:a.pinned};},{write:true,idempotent:true});
     add('delete_message_for_me','Remove a message from this chat for you only (the other people still see it). Works on any message.',{chat,id},async a=>{const m=this.message(a.chat,a.id);try{await w.connected().chatModify?.({deleteForMe:{deleteMedia:false,key:m.key,timestamp:m.timestamp}},a.chat);}catch{}s.deleteMessage(a.chat,a.id);s.event('message.delete',a.chat,{id:a.id,forMe:true});return {status:'removed_for_me'};},{write:true,destructive:true});
     add('forward_message','Forward a synced message to another permitted chat.',{chat,id,to:chat},a=>{a.to=jid(a.to);this.check(a.to,true);return w.send(a.to,{forward:w.raw(a.chat,this.message(a.chat,a.id).id)});},{write:true});
-    add('send_media','Send an image, video, audio or document up to 500 MB. Audio can go as a playable voice note (voiceNote: true). For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.',{chat,base64:z.string().max(Math.ceil(INLINE_MEDIA_LIMIT/3)*4).optional(),fileId:z.string().uuid().optional(),mimeType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(100),filename:z.string().max(200).default('attachment'),caption:z.string().max(4000).default(''),kind:z.enum(['image','video','audio','document']),voiceNote:z.boolean().default(false).describe('With kind audio: send it as a playable voice note (any audio format; converted to OGG/Opus with ffmpeg)')},async a=>{
+    add('send_media','Send an image, video, audio, document or sticker up to 500 MB. Audio can go as a playable voice note (voiceNote: true); kind sticker turns a picture or GIF into a WhatsApp sticker. For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.',{chat,base64:z.string().max(Math.ceil(INLINE_MEDIA_LIMIT/3)*4).optional(),fileId:z.string().uuid().optional(),mimeType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(100),filename:z.string().max(200).default('attachment'),caption:z.string().max(4000).default(''),kind:z.enum(['image','video','audio','document','sticker']).describe('sticker: a .webp is sent as it is; a picture, GIF or short video is turned into a 512×512 sticker (needs ffmpeg)'),voiceNote:z.boolean().default(false).describe('With kind audio: send it as a playable voice note (any audio format; converted to OGG/Opus with ffmpeg)')},async a=>{
       if(!!a.base64===!!a.fileId)throw new Error('Provide exactly one of base64 or fileId');
       let bytes;
       if(a.fileId){const entry=this.mediaFile(a.fileId);if(entry.type!=='upload'||!entry.complete)throw new Error('Upload is incomplete');if(entry.chat!==a.chat)throw new Error('Upload belongs to another chat');if(entry.mimeType!==a.mimeType)throw new Error('MIME type does not match the upload');bytes={url:entry.path};}
       else{if(!/^[A-Za-z0-9+/]*={0,2}$/.test(a.base64))throw new Error('Invalid base64');bytes=Buffer.from(a.base64,'base64');if(bytes.length>INLINE_MEDIA_LIMIT)throw new Error('Use chunked upload for this attachment; files up to 500 MB are supported');}
+      if(a.kind==='sticker'){
+        if(!/^(image|video)\//.test(a.mimeType))throw new Error('A sticker must be made from a picture, GIF or short video');
+        const webp=await makeSticker(Buffer.isBuffer(bytes)?bytes:bytes.url,{mimeType:a.mimeType,ffmpeg:this.speech?.ffmpeg||'ffmpeg',dir:this.speech?.dir||resolve(tmpdir(),'relay-stickers')});
+        return w.send(a.chat,{sticker:webp,mimetype:'image/webp'});
+      }
       if(a.kind!=='document'&&!a.mimeType.startsWith(a.kind+'/'))throw new Error('MIME type does not match the media kind');
       if(a.voiceNote){
         if(a.kind!=='audio')throw new Error('voiceNote only works with kind audio');
@@ -283,6 +295,50 @@ export class Bridge {
       return {status:'submitted'};
     },{write:true,idempotent:true});
     add('save_draft','Save or update a local draft without sending it.',{chat,text,id:id.optional()},a=>{if(a.id){const existing=s.drafts().find(d=>d.id===a.id);if(existing)this.check(existing.chat,true);}return s.draft(a.chat,a.text,a.id);},{write:true,idempotent:true});
+    add('choose_option','Tap a button or pick a list option in a business message (an order, booking or delivery message with choices). Without option, lists the choices. option is a number from that list or the option\'s text. Link, call and copy buttons are listed with their link, number or code; they send nothing to the business.',{chat,id,option:z.string().min(1).max(200).optional()},async a=>{
+      const m=this.message(a.chat,a.id),raw=w.raw(a.chat,m.id);
+      const content=raw?.message&&w.lib?.normalizeMessageContent?w.lib.normalizeMessageContent(raw.message):raw?.message;
+      const options=optionsOf(content);
+      if(!options.length)throw new Error('That message has no buttons or list options');
+      if(!a.option)return {chat:a.chat,id:a.id,options};
+      const picked=pickOption(options,a.option);
+      if(!picked)throw new Error('No option matches "'+a.option+'". Options: '+options.map(o=>o.number+'. '+o.label).join(', '));
+      const reply=replyFor(picked);
+      if(!reply)return {chat:a.chat,chosen:picked,sent:false,note:picked.type==='link'?'This button opens a link; nothing is sent to the business.':picked.type==='call'?'This button starts a phone call; nothing is sent.':'This button copies a code; nothing is sent.'};
+      const result=reply.content?await w.send(a.chat,reply.content,{quoted:raw}):await w.sendProto(a.chat,reply.proto,raw);
+      return {...result,chosen:picked};
+    },{write:true});
+    add('labels','WhatsApp Business labels (WhatsApp Business accounts only). action list shows labels and the chats/messages that carry them; create, rename, recolor and delete change labels; add and remove put a label on a chat, or on one message when id is given.',{action:z.enum(['list','create','rename','recolor','delete','add','remove']),label:z.string().min(1).max(100).optional().describe('Label id or name (for create: the new name)'),name:z.string().min(1).max(100).optional().describe('New name (rename)'),color:z.number().int().min(0).max(19).optional().describe('Color number 0-19'),chat:chat.optional(),id:id.optional().describe('Message id, to label one message')},async a=>{
+      const all=w.labels?w.labels():{},live=Object.values(all).filter(l=>!l.deleted);
+      const find=v=>live.find(l=>l.id===String(v))||live.find(l=>l.name.toLowerCase()===String(v).toLowerCase());
+      if(a.action==='list'){
+        const links=w.labelLinks?w.labelLinks():{};
+        return {business:w.business?.() ?? null,labels:live.map(l=>{const items=(links[l.id]||[]).map(k=>{const [c,mid]=k.split(' ');return {chat:c,...(mid?{id:mid}:{})};}).filter(x=>this.permitted(x.chat));return {...l,chats:items.filter(x=>!x.id).map(x=>x.chat),messages:items.filter(x=>x.id)};}),
+          ...(live.length?{}:{note:'No labels synced. Labels exist only on WhatsApp Business accounts.'})};
+      }
+      if(this.config.readOnly)throw new Error('Bridge is in read-only mode');
+      if(w.business?.()===false)throw new Error('Labels are a WhatsApp Business feature; this WhatsApp account uses the regular WhatsApp app.');
+      const sock=w.connected();
+      if(a.action==='create'){
+        if(!a.label)throw new Error('Give the new label a name (label)');
+        if(find(a.label))throw new Error('A label with that name already exists');
+        const nextId=String(Math.max(0,...Object.keys(all).map(Number).filter(Number.isFinite))+1);
+        const label={id:nextId,name:a.label,color:a.color??0,deleted:false};
+        await sock.addLabel(sock.user.id,label);w.noteLabel?.(label);return {created:label};
+      }
+      const label=a.label?find(a.label):undefined;
+      if(!label)throw new Error('Label not found. Use action list to see the labels.');
+      if(a.action==='rename'||a.action==='recolor'||a.action==='delete'){
+        const next={...label,...(a.action==='rename'?{name:a.name||(()=>{throw new Error('Give the new name (name)');})()}:{}),...(a.action==='recolor'?{color:a.color??(()=>{throw new Error('Give the color (0-19)');})()}:{}),...(a.action==='delete'?{deleted:true}:{})};
+        await sock.addLabel(sock.user.id,{id:next.id,name:next.name,color:next.color,deleted:next.deleted,...(next.predefinedId?{predefinedId:Number(next.predefinedId)}:{})});w.noteLabel?.(next);return {[a.action==='delete'?'deleted':'updated']:next};
+      }
+      if(!a.chat)throw new Error('Give the chat to label');
+      this.check(a.chat,true);
+      if(a.id){this.message(a.chat,a.id);await (a.action==='add'?sock.addMessageLabel(a.chat,a.id,label.id):sock.removeMessageLabel(a.chat,a.id,label.id));}
+      else await (a.action==='add'?sock.addChatLabel(a.chat,label.id):sock.removeChatLabel(a.chat,label.id));
+      w.noteLabelAssociation?.(a.action,{labelId:label.id,chatId:a.chat,...(a.id?{messageId:a.id}:{})});
+      return {[a.action==='add'?'added':'removed']:label.name,chat:a.chat,...(a.id?{id:a.id}:{})};
+    });
     add('list_drafts','List local message drafts.',{chat:chat.optional()},a=>s.drafts().filter(d=>this.permitted(d.chat)&&(!a.chat||a.chat===d.chat)));
     add('delete_draft','Delete a local draft.',{id},a=>{const d=s.drafts().find(d=>d.id===a.id);if(!d)throw new Error('Draft not found');this.check(d.chat,true);s.deleteDraft(a.id);return {deleted:true};},{write:true,destructive:true,idempotent:true});
     add('schedule_message','Schedule a text message for a future ISO 8601 timestamp with timezone. The bridge must be running and connected. Interrupted sends become uncertain and are not resent automatically.',{chat,text,sendAt:z.string().datetime({offset:true})},a=>{const due=Date.parse(a.sendAt);if(due<=Date.now())throw new Error('Choose a future timestamp');return s.newJob(a.chat,a.text,due);},{write:true});

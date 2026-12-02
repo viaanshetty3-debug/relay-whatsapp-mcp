@@ -1,12 +1,12 @@
 # Relay
 
-**Your WhatsApp, as 60 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
+**Your WhatsApp, as 62 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
 
 [![CI](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js ≥ 22.13](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#auto-start-on-login)
-[![MCP tools](https://img.shields.io/badge/MCP%20tools-60-8A2BE2.svg)](#tool-reference)
+[![MCP tools](https://img.shields.io/badge/MCP%20tools-62-8A2BE2.svg)](#tool-reference)
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
 
@@ -29,7 +29,7 @@
 
 **Why people use it:** free and self-hosted, speaks and transcribes voice notes on your own computer, works with Claude and ChatGPT, several WhatsApp accounts in one place, nothing sent without you asking, and a standby that takes over in seconds if your computer sleeps.
 
-**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the 60 tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
+**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the 62 tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
 
 ## Quickstart with npx
 
@@ -96,7 +96,7 @@ You don't need the hosted part: a single bridge with Claude Desktop or Claude Co
 
 ## Why Relay
 
-### 60 WhatsApp tools, not just "send a message"
+### 62 WhatsApp tools, not just "send a message"
 Read and search history, follow live events with a durable cursor, download and **analyse attachments up to 500 MB** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
 
 ### Failover in about 4–6 seconds, never sending twice
@@ -309,7 +309,8 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `wait_updates` | 🟢 | Live messages, edits, receipts, reactions and presence after a durable cursor |
 | `export_chat` | 🟢 | Export a page of history as JSON or plain text |
 | **Sending and changing messages** | | |
-| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions`; `requestId` de-duplicates retries |
+| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions` and a link preview card under the first link; `requestId` de-duplicates retries |
+| `choose_option` | 🟡 | Tap a button or pick a list option in a business message (booking, order, delivery); without `option` it lists the choices |
 | `edit_message` | 🔴 | Edit your own text message (WhatsApp time limits apply) |
 | `delete_message` | 🔴 | Delete your own message for everyone |
 | `react_message` | 🟡 | Add or remove an emoji reaction |
@@ -321,6 +322,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `create_poll` | 🟡 | Create a poll |
 | `send_event` | 🟡 | Send an event invitation (name, start, optional end) |
 | `send_contact` | 🟡 | Send a contact card |
+| `labels` | 🟡 | WhatsApp Business labels: list, create, rename, recolor, delete, and put them on chats or messages (Business accounts only) |
 | `mark_read` | 🟡 | Send read receipts for specific messages, only when you ask |
 | **Media** | | |
 | `list_media` | 🟢 | Find photos, videos, voice notes, stickers and documents in history |
@@ -334,7 +336,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `delete_cached_media` | ⚪ | Remove a cached download or upload (doesn't touch WhatsApp) |
 | `create_media_upload` | 🟡 | Start a chunked upload for sending a file up to 500 MB |
 | `upload_media_chunk` | 🟡 | Append up to 1 MB to an upload (safe to retry at the same offset) |
-| `send_media` | 🟡 | Send an image, video, audio or document; `voiceNote: true` sends an audio file (mp3, m4a, wav...) as a playable voice note |
+| `send_media` | 🟡 | Send an image, video, audio, document or sticker (`kind: sticker` turns a picture, GIF or short video into a WhatsApp sticker); `voiceNote: true` sends an audio file (mp3, m4a, wav...) as a playable voice note |
 | **Groups, presence and chat settings** | | |
 | `get_contact_info` | 🟢 | A person's Contact info page: saved and WhatsApp names, number, About, photo, business details, blocked, mute/disappearing settings, starred and media counts, groups in common |
 | `edit_contact` | 🟡 | Save or rename a contact (first name, last name, username; optionally save to the phone) |
@@ -393,7 +395,7 @@ The bridge also exposes the resource `whatsapp://recent` (recent permitted messa
 | `GOOGLE_`/`MICROSOFT_`/`GITHUB_`/`FACEBOOK_CLIENT_ID` and `_CLIENT_SECRET` | unset | Your own OAuth apps for the sign-in buttons (used instead of the shared service) |
 | `AUTO_CONNECT` | `true` with `npm run service` | Reconnect a saved WhatsApp session on start |
 | `READ_ONLY` | `false` | Block every outgoing action, draft change and schedule |
-| `RELAY_TOOLSET` | `all` | Which tools your AI is offered. `core` is the everyday set (about 20 tools) and saves context in every conversation; add groups with commas, for example `core,voice,groups`. Groups: `core`, `messages`, `media`, `voice`, `groups`, `contacts`. The dashboard always has every tool |
+| `RELAY_TOOLSET` | `all` | Which tools your AI is offered. `core` is the everyday set (about 20 tools) and saves context in every conversation; add groups with commas, for example `core,voice,groups`. Groups: `core`, `messages`, `media`, `voice`, `groups`, `contacts`, `business` (`choose_option`, `labels`). The dashboard always has every tool |
 | `ALLOWED_CHATS` | all chats | Comma-separated chat JIDs the AI may access |
 | `PUBLIC_URL` | local | Public HTTPS origin if you expose the bridge directly (enables OAuth) |
 | `RELAY_HOME` | the clone, or `~/.relay-whatsapp-mcp` for npm installs | Folder holding `.env` and `data/` |
@@ -466,7 +468,7 @@ Before release, the full path (a Claude-style MCP client → Cloudflare doorway 
 | Check | Result |
 | --- | --- |
 | Wrong `x-api-key` | rejected (401) |
-| `initialize`, `tools/list` | 60 tools |
+| `initialize`, `tools/list` | 62 tools |
 | Tool call round trip (`status`, `list_chats`, `send_message`, `search_messages`) | ~0.4–0.8 s each |
 | Same `send_message` `requestId` sent twice | one message |
 | Primary frozen (like a closed laptop lid) | standby took over after **4.0 s** and **5.3 s** in two runs; a request already claimed by the frozen primary was handed over and answered in 5.8 s |

@@ -8,6 +8,7 @@ export const TOOLSETS={
   voice:['list_voices','voice_settings','list_calls','decline_call'],
   groups:['create_group','add_to_group','get_group','update_group','set_chat_settings','set_disappearing_messages'],
   contacts:['edit_contact','delete_contact','block_contact'],
+  business:['choose_option','labels'],
 };
 // Returns the definitions to offer, or throws on a mistyped group name so a typo doesn't silently hide tools.
 export function offeredTools(definitions,setting=process.env.RELAY_TOOLSET){
