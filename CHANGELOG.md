@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 — 2026-11-29
+## 1.5.0 — 2026-12-03
 
 ### Added
 - **Messages from one person** (`sender` on `get_messages` and `search_messages`): "what did Raj say in the class group?". Older databases get a one-time, automatic upgrade (a `sender` column).
