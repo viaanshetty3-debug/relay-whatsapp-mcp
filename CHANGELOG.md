@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 — 2026-12-03
 
 ### Fixed
 - On Node 22 and 24, a WhatsApp event without an ID could fail with "Provided value cannot be bound to SQLite parameter 1." and skip the rest of that batch. Relay now ignores the entry that has no ID.
