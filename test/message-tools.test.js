@@ -12,6 +12,10 @@ import { Bridge } from '../src/tools.js';
 import { WhatsApp, interactiveText } from '../src/whatsapp.js';
 import { Speech } from '../src/speech.js';
 
+// Windows won't delete an open SQLite file: remove the folder after the database is closed, and tolerate
+// a lingering lock (the folder is in the system temp directory).
+const removeDir = dir => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM') throw e; } };
+
 const GROUP = '120363000000000001@g.us', RAJ = '6591110001@s.whatsapp.net', ANA = '6591110002@s.whatsapp.net', ME = '6589999999@s.whatsapp.net';
 
 async function setup(t, { store = new Store(':memory:'), send } = {}) {
@@ -39,14 +43,14 @@ test('messages from one person in a group, by phone number or JID, including you
 });
 
 test('older databases get the sender column filled in once', async t => {
-  const dir = mkdtempSync(resolve(tmpdir(), 'relay-sender-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = mkdtempSync(resolve(tmpdir(), 'relay-sender-'));
   const file = resolve(dir, 'bridge.sqlite');
   let store = new Store(file);
   const { wa } = await setup({ after() {} }, { store });
   say(wa, 'a', 100, RAJ, 'one'); say(wa, 'b', 101, ANA, 'two');
   store.db.exec('DROP INDEX message_sender; ALTER TABLE messages DROP COLUMN sender');
   store.close();
-  store = new Store(file); t.after(() => store.close());
+  store = new Store(file); t.after(() => { store.close(); removeDir(dir); });
   assert.deepEqual(store.messages({ chat: GROUP, sender: RAJ }).map(m => m.id), ['a']);
 });
 
@@ -69,10 +73,11 @@ test('search ignores accents and case, and can return the conversation around ea
 });
 
 test('accent-insensitive search works on an encrypted database too', async t => {
-  const dir = mkdtempSync(resolve(tmpdir(), 'relay-fold-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = mkdtempSync(resolve(tmpdir(), 'relay-fold-'));
   const { openVault } = await import('../src/vault.js');
   const store = new Store(resolve(dir, 'bridge.sqlite'), { vault: openVault(dir, { env: { RELAY_VAULT: 'file' }, platform: 'linux' }) });
-  const { wa, bridge } = await setup(t, { store });
+  const { wa, bridge } = await setup({ after() {} }, { store });
+  t.after(() => { store.close(); removeDir(dir); });
   say(wa, 'x', 100, RAJ, 'José is coming');
   assert.equal((await bridge.call('search_messages', { query: 'jose' })).length, 1);
   assert.deepEqual((await bridge.call('get_messages', { chat: GROUP, sender: RAJ })).map(m => m.id), ['x']);
