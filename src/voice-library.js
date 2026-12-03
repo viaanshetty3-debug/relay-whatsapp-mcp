@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync,mkdirSync,rmSync,renameSync,statSync,statfsSync,chmodSync,readFileSync,openSync,writeSync,closeSync } from 'node:fs';
 import { resolve,basename } from 'node:path';
 import { Speech,piperCatalog } from './speech.js';
-import { root } from './config.js';
+import { runtimeRoot } from './paths.js';
 
 const SAMPLES={en:'Hello, this is a sample of my voice.',fr:'Bonjour, voici un exemple de ma voix.',de:'Hallo, das ist eine Hörprobe meiner Stimme.',es:'Hola, esta es una muestra de mi voz.',it:'Ciao, questo è un esempio della mia voce.',pt:'Olá, esta é uma amostra da minha voz.',nl:'Hallo, dit is een voorbeeld van mijn stem.',ru:'Здравствуйте, это пример моего голоса.',uk:'Привіт, це приклад мого голосу.',pl:'Cześć, to jest próbka mojego głosu.',tr:'Merhaba, bu sesimin bir örneğidir.',sv:'Hej, det här är ett prov på min röst.',da:'Hej, dette er en prøve på min stemme.',fi:'Hei, tämä on näyte äänestäni.',cs:'Dobrý den, toto je ukázka mého hlasu.',el:'Γεια σας, αυτό είναι ένα δείγμα της φωνής μου.',hu:'Üdvözlöm, ez egy minta a hangomról.',ro:'Bună ziua, acesta este un exemplu al vocii mele.',ca:'Hola, aquesta és una mostra de la meva veu.',no:'Hei, dette er en prøve på stemmen min.',id:'Halo, ini adalah contoh suara saya.',vi:'Xin chào, đây là một mẫu giọng nói của tôi.',ar:'مرحبا، هذه عينة من صوتي.',hi:'नमस्ते, यह मेरी आवाज़ का एक नमूना है।',zh:'你好，这是我的声音样本。'};
 const MIN_FREE=1024*1024*1024;          // keep 1 GB free after a download
@@ -21,7 +21,7 @@ export class VoiceLibrary {
   // The options are for tests: a smaller catalog, another folder, a local server standing in for the download host.
   constructor(config,{catalog,dir,mirror,engineReady}={}) {
     this.config=config;this.demo=!!config.demo;this.job=null;this.fake=new Set();
-    this.dir=dir||resolve(root,'.voice-models');
+    this.dir=dir||resolve(runtimeRoot,'.voice-models');
     this.catalog=catalog||piperCatalog();
     this.mirror=mirror||`https://huggingface.co/${this.catalog.repository}/resolve/${this.catalog.revision}`;
     this.engineOverride=engineReady;
@@ -123,7 +123,7 @@ export class VoiceLibrary {
     if(this.engineReady())throw new Error('The voice engine is already installed');
     const job={kind:'engine',state:'running',total:0,done:0,voices:0,finished:0,current:'Installing the voice engine',error:null,message:'',abort:new AbortController()};this.job=job;
     const python=process.platform==='win32'?'python':'python3';
-    let child;try{child=spawn(python,['-I',resolve(root,'scripts/setup-voice.py')],{stdio:['ignore','pipe','pipe'],cwd:root});}catch(e){job.state='error';job.error='Python is needed: '+e.message;return this.publicJob();}
+    let child;try{child=spawn(python,['-I',resolve(runtimeRoot,'scripts/setup-voice.py')],{stdio:['ignore','pipe','pipe'],cwd:runtimeRoot});}catch(e){job.state='error';job.error='Python is needed: '+e.message;return this.publicJob();}
     job.child=child;let last='';
     const take=d=>{const line=String(d).trim().split('\n').pop();if(line){last=line.slice(0,200);job.message=last;}};
     child.stdout.on('data',take);child.stderr.on('data',take);

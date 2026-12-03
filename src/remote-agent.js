@@ -133,11 +133,15 @@ export class RemoteAgent {
     }
   }
   async poll(bridge){
-    const response=await this.remoteRequest('poll',{agent:this.settings.agentId,device:this.device,wait:LONG_POLL_MS,bridge:bridge||await this.bridgeStatus(),capacity:Math.max(0,4-this.running.size)});
-    // An older relay ignores `wait` and answers at once; then keep the normal pause.
-    this.longPoll=response.wait>0;
-    for(const job of response.jobs||[]){if(this.running.has(job.id))continue;this.running.add(job.id);this.execute(job).catch(error=>{if(!this.abort.signal.aborted)this.log(error.message);}).finally(()=>this.running.delete(job.id));}
-    return response.jobs?.length||0;
+    if(this.updatePaused)return 0;
+    this.polling=true;
+    try{
+      const response=await this.remoteRequest('poll',{agent:this.settings.agentId,device:this.device,wait:LONG_POLL_MS,bridge:bridge||await this.bridgeStatus(),capacity:Math.max(0,4-this.running.size)});
+      // An older relay ignores `wait` and answers at once; then keep the normal pause.
+      this.longPoll=response.wait>0;
+      for(const job of response.jobs||[]){if(this.running.has(job.id))continue;this.running.add(job.id);this.execute(job).catch(error=>{if(!this.abort.signal.aborted)this.log(error.message);}).finally(()=>this.running.delete(job.id));}
+      return response.jobs?.length||0;
+    }finally{this.polling=false;}
   }
   async run(){
     return this.role==='standby'?this.runStandby():this.runPrimary();
@@ -145,6 +149,7 @@ export class RemoteAgent {
   async runPrimary(){
     let serving=false,errors=0,waitingLogged=false;
     while(!this.abort.signal.aborted){
+      if(this.updatePaused){await this.sleep(100);continue;}
       if(!await this.primaryReady()){
         if(serving||!waitingLogged)this.log('WhatsApp is not connected on this device yet; requests wait (or a standby device serves, if you added one).');
         serving=false;waitingLogged=true;await this.sleep(500);continue;
@@ -158,6 +163,7 @@ export class RemoteAgent {
     let serving=false,errors=0,recheckAt=0;this.seen=undefined;this.changedAt=this.now();
     this.log('Standing by; watching the primary device.');
     while(!this.abort.signal.aborted){
+      if(this.updatePaused){await this.sleep(100);continue;}
       if(!serving){
         if(await this.watchStep()){serving=true;errors=0;recheckAt=this.now()+FAILOVER_RECHECK_MS;this.log('Primary device is silent; this device is now serving AI requests.');continue;}
         await this.sleep(this.watchMs);continue;
@@ -169,6 +175,13 @@ export class RemoteAgent {
       try{await this.poll();if(errors)this.log('Remote relay reconnected.');errors=0;await this.sleep(this.longPoll?0:FAILOVER_POLL_MS);}
       catch(error){if(this.abort.signal.aborted)break;errors++;if(errors===1)this.log(error.message);await this.sleep(Math.min(5000,500*2**Math.min(errors,3)));}
     }
+  }
+  async drainForUpdate(){
+    this.updatePaused=true;
+    const deadline=Date.now()+25000;
+    while((this.polling || this.running.size) && Date.now()<deadline)await pause(100);
+    if(this.polling || this.running.size){this.updatePaused=false;return false;}
+    return true;
   }
   stop(){this.abort.abort();}
 }
@@ -190,7 +203,17 @@ async function main(){
   if(process.env.DATA_DIR)settings={...settings,dataDir:resolve(process.env.DATA_DIR)};
   if(settings.published!==true)throw new Error('The private relay has not been activated after hosted verification yet.');
   const agent=new RemoteAgent(settings,{log:message=>console.error(new Date().toISOString()+' '+message)});const dataDir=settings.dataDir||defaultDataDir();mkdirSync(dataDir,{recursive:true,mode:0o700});writeFileSync(resolve(dataDir,'remote-agent.pid'),String(process.pid)+'\n',{mode:0o600});
+  agent.updatePaused=Boolean(process.send && process.env.RELAY_WAIT_FOR_ACTIVATION==='1');
   process.on('SIGINT',()=>agent.stop());process.on('SIGTERM',()=>agent.stop());
+  if(process.send)process.on('message',async message=>{
+    if(message?.type==='relay-stop')agent.stop();
+    if(message?.type==='relay-activate')agent.updatePaused=false;
+    if(message?.type!=='relay-update-stop' || agent.updatePaused)return;
+    if(!await agent.drainForUpdate()){process.send?.({type:'relay-update-deferred'});return;}
+    agent.stop();
+    process.send?.({type:'relay-update-stopping'},()=>process.exit(0));
+  });
+  process.send?.({type:'relay-ready'});
   console.error('Relay remote agent started as '+agent.role+'. Your WhatsApp session stays on this device.');await agent.run();
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});

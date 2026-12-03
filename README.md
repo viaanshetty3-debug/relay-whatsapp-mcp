@@ -61,6 +61,12 @@ Cursor: the same block in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.js
 
 Try it without a WhatsApp account first: `npx relay-whatsapp-mcp demo` (sample chats). `npx relay-whatsapp-mcp doctor` checks everything; `help` lists all commands. Your private files (`.env`, the WhatsApp session, data) live in `~/.relay-whatsapp-mcp`, never inside npm's folders; set `RELAY_HOME` to change that. If Claude Desktop reports that `npx` was not found, put the full path from `which npx` (`where npx` on Windows) in `"command"`. To run Relay at login, install it permanently with `npm install -g relay-whatsapp-mcp`, then run `relay-whatsapp-mcp autostart`. The optional Cloudflare relay (Claude on your phone, failover) is deployed from a clone: see the [5-minute quickstart](#5-minute-quickstart).
 
+### Automatic updates for a running bridge
+
+Add `RELAY_AUTO_UPDATE=true` to Relay’s `.env` and restart once using `relay-whatsapp-mcp start`, `npm start`, or Relay’s background service. Install a release that includes the updater first if you’re on an older version. If you use a hosted relay, run the bridge and remote agent together with `relay-whatsapp-mcp service` or `autostart` to update both together.
+
+Relay checks npm in the background for compatible stable releases. It downloads the new version alongside the running copy, waits for active work to finish, and briefly restarts the bridge while keeping your WhatsApp session and data. If the new version fails to start, Relay resumes the previous release. Version pins and manually managed paths keep their usual behavior unless you enable updates. Container deployments still use their image update process. Restart your MCP client to pick up newly added tools.
+
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/failover-demo.gif" alt="Terminal recording: a client lists WhatsApp chats; the primary bridge is frozen like a closed laptop lid; the standby takes over 5.3 s later and answers in 5.8 s; a message is sent once with zero duplicates; the primary comes back." width="760"></p>
 <p align="center"><sub>A real run on Cloudflare's free plan with two demo bridges (fake chats), replayed from the recorded terminal output; the waiting part is sped up 2×. The client calls Relay through the same doorway Claude uses.</sub></p>
 

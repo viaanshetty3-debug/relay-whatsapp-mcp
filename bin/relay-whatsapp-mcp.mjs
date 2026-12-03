@@ -2,8 +2,10 @@
 // `npx relay-whatsapp-mcp <command>`: one entry point for the npm package.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { home, packageDir } from '../src/paths.js';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { autoUpdatesEnabled, defaultDataDir, home, loadEnv, packageDir } from '../src/paths.js';
+import { readActiveUpdate } from '../src/managed-updates.js';
 
 const COMMANDS = {
   setup: ['setup.mjs', 'create .env with fresh keys and print your AI client configs'],
@@ -30,11 +32,20 @@ if (name === 'help' || name === '--help' || name === '-h') {
 if (name === '--version' || name === '-v') { console.log(version); process.exit(0); }
 if (!COMMANDS[name]) { console.error(`Unknown command "${name}". Run: npx relay-whatsapp-mcp help`); process.exit(2); }
 
-const [script, ...fixedArgs] = COMMANDS[name][0].split(' ');
+if (name === 'start' || name === 'mcp') loadEnv();
+const target = name === 'start' && autoUpdatesEnabled() && !rest.includes('--demo')
+  ? 'scripts/relay-service.mjs --bridge-only --' : COMMANDS[name][0];
+const [script, ...fixedArgs] = target.split(' ');
 if (name === 'mcp') {
   // Run in this process: MCP clients talk to it over stdin/stdout and stop it by closing them.
-  process.argv = [process.argv[0], join(packageDir, script), ...rest];
-  await import('../src/stdio.js');
+  const active = autoUpdatesEnabled() && readActiveUpdate(resolve(process.env.DATA_DIR || defaultDataDir(), '.relay-updates'), packageDir);
+  if (active) {
+    process.env.RELAY_HOME ||= home;
+    process.env.RELAY_RUNTIME_ROOT ||= packageDir;
+  }
+  const entry = join(active ? active.root : packageDir, script);
+  process.argv = [process.argv[0], entry, ...rest];
+  await import(pathToFileURL(entry).href);
 } else {
   const child = spawn(process.execPath, [join(packageDir, script), ...fixedArgs, ...rest], { stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));

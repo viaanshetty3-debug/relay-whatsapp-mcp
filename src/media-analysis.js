@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { existsSync,mkdirSync,readFileSync,writeFileSync,openSync,readSync,closeSync,statSync } from 'node:fs';
 import { resolve,dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runtimeRoot } from './paths.js';
 import { randomUUID } from 'node:crypto';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
 export class MediaAnalysis {
-  constructor(config){this.dir=resolve(config.dir,'media-analysis');mkdirSync(this.dir,{recursive:true,mode:0o700});this.jobs=new Map();this.queue=Promise.resolve();this.python=process.env.MEDIA_PYTHON||resolve(root,'.media-venv/bin/python');}
+  constructor(config){this.dir=resolve(config.dir,'media-analysis');mkdirSync(this.dir,{recursive:true,mode:0o700});this.jobs=new Map();this.queue=Promise.resolve();this.python=process.env.MEDIA_PYTHON||resolve(runtimeRoot,'.media-venv/bin/python');}
   async capabilities(){
     if(!existsSync(this.python))return {ready:false,setup:'Double-click Enable Media Analysis.command',maxAttachmentBytes:500*1024*1024};
     return this.run(['capabilities'],null,30000);

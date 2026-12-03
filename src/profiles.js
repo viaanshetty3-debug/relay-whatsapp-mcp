@@ -150,6 +150,7 @@ export class Profiles extends EventEmitter {
 export class ProfileRouter {
   constructor(profiles) {
     this.profiles = profiles;
+    this.activeCalls = 0;
     this.definitions = routedDefinitions(profiles.main.bridge.definitions);
   }
   async call(name, args = {}, fallbackProfile) {
@@ -157,6 +158,8 @@ export class ProfileRouter {
     if (!this.definitions.some(d => d.name === name)) throw new Error('Unknown tool');
     const { profile, ...rest } = args && typeof args === 'object' ? args : {};
     if (profile !== undefined && typeof profile !== 'string') throw new Error('profile must be a profile id or name');
-    return this.profiles.get(profile ?? fallbackProfile).bridge.call(name, rest);
+    this.activeCalls++;
+    try { return await this.profiles.get(profile ?? fallbackProfile).bridge.call(name, rest); }
+    finally { this.activeCalls--; }
   }
 }

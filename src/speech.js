@@ -3,17 +3,16 @@
 // (macOS `say`, Windows speech), then espeak-ng. ffmpeg turns the audio into the OGG/Opus file WhatsApp plays as a voice note.
 import { spawn } from 'node:child_process';
 import { existsSync,mkdirSync,writeFileSync,rmSync,statSync,readFileSync,readdirSync } from 'node:fs';
-import { resolve,dirname,basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve,basename } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { runtimeRoot } from './paths.js';
 
-const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 export const MAX_SPEECH_CHARS=2000;      // one voice note
 export const MAX_SPEECH_TOTAL=6000;      // one send_voice_note call (split into several notes)
 export const SPEEDS=['slow','normal','fast'];
 // Every Piper voice (all languages) with a pinned download link and checksum. The voice files are not shipped (about 12 GB); see voice-library.js.
-export function piperCatalog() {try{return JSON.parse(readFileSync(resolve(root,'deploy/piper-catalog.json'),'utf8'));}catch{return {voices:[]};}}
+export function piperCatalog() {try{return JSON.parse(readFileSync(resolve(runtimeRoot,'deploy/piper-catalog.json'),'utf8'));}catch{return {voices:[]};}}
 const VOICE=/^[\p{L}\p{N}_ .()'@-]{1,60}$/u;        // a voice name such as "Samantha" or "en-us"; never a path or an option
 const SAY_WPM={slow:140,normal:0,fast:230},ESPEAK_WPM={slow:120,normal:0,fast:230},PIPER_LENGTH={slow:1.25,normal:1,fast:0.8},WINDOWS_RATE={slow:-3,normal:0,fast:3};
 
@@ -64,8 +63,8 @@ export class Speech {
     this.ffprobe=this.ffmpeg.replace(/ffmpeg(\.exe)?$/,'ffprobe$1');
     this.platform=config.platform||process.platform;
     const windows=this.platform==='win32';
-    this.piper=resolve(root,'.voice-venv',windows?'Scripts/piper.exe':'bin/piper');
-    this.voiceDir=resolve(root,'.voice-models');
+    this.piper=resolve(runtimeRoot,'.voice-venv',windows?'Scripts/piper.exe':'bin/piper');
+    this.voiceDir=resolve(runtimeRoot,'.voice-models');
     this.forced=process.env.RELAY_TTS_ENGINE||'';
   }
   // Leftovers from a crash (they can contain the text of a voice note) are removed after an hour.

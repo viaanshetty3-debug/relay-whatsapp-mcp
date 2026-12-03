@@ -10,6 +10,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const packageDir = resolve(fileURLToPath(new URL('../', import.meta.url)));
+export const runtimeRoot = resolve(process.env.RELAY_RUNTIME_ROOT || packageDir);
+export const autoUpdatesEnabled = (env = process.env) => env.RELAY_AUTO_UPDATE === 'true';
 
 const segments = dir => dir.split(/[\\/]+/);
 export const isInstalledPackage = (dir = packageDir) => segments(dir).includes('node_modules');

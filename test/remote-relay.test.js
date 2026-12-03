@@ -212,6 +212,28 @@ test('agents send their device ID and only skip the poll pause when the relay lo
   const legacy=new RemoteAgent({remoteUrl:'https://relay.example.test',agentKey:'k',siteAccessKey:'s',agentId:randomUUID(),deviceId:randomUUID(),dataDir:'/nonexistent'},{log:()=>{},fetchImpl:async(url,options={})=>{if(url.endsWith('/poll')){assert.match(JSON.parse(options.body).device,/^[a-f0-9-]{36}$/);return Response.json({jobs:[]});}return new Response('',{status:503});}});
   t.after(()=>legacy.stop());await legacy.poll({state:'connected',tools:0});assert.equal(legacy.longPoll,false);
 });
+test('an agent update lets outstanding work finish and stops claiming new requests',async t=>{
+  const agent=new RemoteAgent({remoteUrl:'https://relay.example.test'});
+  const pollResponse=Promise.withResolvers();
+  const job=Promise.withResolvers();
+  t.after(()=>{pollResponse.resolve({jobs:[]});job.resolve();agent.stop();});
+  let polls=0;
+  agent.remoteRequest=async()=>{polls++;return pollResponse.promise;};
+  agent.execute=()=>job.promise;
+
+  const polling=agent.poll({state:'connected'});
+  let drained=false;
+  const draining=agent.drainForUpdate().then(result=>{drained=result;return result;});
+  assert.equal(await agent.poll({state:'connected'}),0);
+  assert.equal(polls,1);
+  pollResponse.resolve({jobs:[{id:'in-flight'}]});
+  await polling;
+  assert.equal(agent.running.size,1);
+  assert.equal(drained,false);
+  job.resolve();
+  assert.equal(await draining,true);
+  assert.equal(agent.running.size,0);
+});
 test('RELAY_* environment variables override the saved link file',async()=>{
   const {settingsFromEnv}=await import('../src/remote-agent.js');
   assert.equal(settingsFromEnv({},null),null);
