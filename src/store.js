@@ -134,13 +134,18 @@ export class Store extends EventEmitter {
     finally { this.inTransaction = false; }
   }
   put(table, value) {
-    if (!['chats','contacts'].includes(table) || !value.id) return;
+    if (!['chats','contacts'].includes(table) || !value?.id) return;
     const old = this.getRow(table, value.id);
     const merged = { ...(old || {}), ...value };
     if (merged.conversationTimestamp !== undefined) merged.conversationTimestamp = toSeconds(merged.conversationTimestamp) || undefined;
     this.db.prepare(`INSERT OR REPLACE INTO ${table}(id,data) VALUES(?,?)`).run(this.h(value.id), this.seal(merged, table));
   }
-  getRow(table, id) { const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(this.h(id)); return row && this.unseal(row.data, table); }
+  // Some WhatsApp events arrive without an ID. Node 22 and 24 refuse to bind undefined, so lookups check first.
+  getRow(table, id) {
+    if (!id) return undefined;
+    const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(this.h(id));
+    return row && this.unseal(row.data, table);
+  }
   writeMessage(m, replace = true) {
     const enc = !!this.vault;
     this.db.prepare(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO messages(chat,id,timestamp,text,data,kind,fromMe,deleted,starred,sender) VALUES(?,?,?,?,?,?,?,?,?,?)`)
@@ -180,11 +185,13 @@ export class Store extends EventEmitter {
     return this.db.prepare(`SELECT data FROM ${table}`).all().map(r => this.unseal(r.data, table));
   }
   message(value) {
+    if (!value?.chat || !value.id) return false;
     const previous = this.getMessage(value.chat, value.id);
     this.writeMessage({ ...previous, ...value });
     return !previous;
   }
   getMessage(chat, id) {
+    if (!chat || !id) return undefined;
     const r = this.db.prepare('SELECT data FROM messages WHERE chat=? AND id=?').get(this.h(chat), id);
     return r && this.unseal(r.data, 'message');
   }
@@ -238,9 +245,15 @@ export class Store extends EventEmitter {
     return r && this.unseal(r.data, 'message');
   }
   messagesOfKind(kind) { return this.db.prepare('SELECT data FROM messages WHERE kind=?').all(kind).map(r => this.unseal(r.data, 'message')); }
-  deleteMessage(chat, id) { this.db.prepare('DELETE FROM messages WHERE chat=? AND id=?').run(this.h(chat), id); }
+  deleteMessage(chat, id) {
+    if (!chat || !id) return;
+    this.db.prepare('DELETE FROM messages WHERE chat=? AND id=?').run(this.h(chat), id);
+  }
   clearMessages(chat) { return this.db.prepare('DELETE FROM messages WHERE chat=?').run(this.h(chat)).changes; }
-  deleteChat(id) { this.db.prepare('DELETE FROM chats WHERE id=?').run(this.h(id)); }
+  deleteChat(id) {
+    if (!id) return;
+    this.db.prepare('DELETE FROM chats WHERE id=?').run(this.h(id));
+  }
   deleteDraft(id) { this.db.prepare('DELETE FROM drafts WHERE id=?').run(id); }
   event(type,chat,data) {
     const time=Date.now();

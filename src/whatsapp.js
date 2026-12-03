@@ -157,8 +157,12 @@ export class WhatsApp extends EventEmitter {
       });
       on('messaging-history.set',({chats=[],contacts=[],messages=[]})=>{
         for(const c of contacts)this.noteContact(c);
-        for(const m of messages)this.noteKey(m.key);
-        this.store.transaction(()=>{for(const c of chats){const id=this.canonical(c.id);if(this.permitted(id))this.store.put('chats',{...c,id});}for(const c of contacts)if(this.permitted(c.id))this.store.put('contacts',c);for(const m of messages)this.ingest(m,false);});
+        for(const m of messages)this.noteKey(m?.key);
+        this.store.transaction(()=>{
+          for(const c of chats){const id=this.canonical(c?.id);if(id && this.permitted(id))this.store.put('chats',{...c,id});}
+          for(const c of contacts)if(c?.id && this.permitted(c.id))this.store.put('contacts',c);
+          for(const m of messages)this.ingest(m,false);
+        });
         this.store.event('history',null,{messages:messages.length});
       });
       on('call',calls=>{for(const c of calls || [])this.onCall(c);});
@@ -166,6 +170,7 @@ export class WhatsApp extends EventEmitter {
       on('messages.upsert',({messages,type})=>{for(const m of messages)this.ingest(m,type==='notify');});
       for(const type of ['chats.upsert','chats.update','contacts.upsert','contacts.update'])on(type,items=>{
         for(const raw of items){
+          if(!raw?.id)continue;
           if(type.startsWith('contacts')){
             // A profile-photo notice can arrive with an ID that is not a contact (a privacy hash, or your own number). Don't invent a contact from it.
             if(isPhotoNoticeForUnknown(raw,this.store.getRow('contacts',raw.id)))continue;
@@ -174,7 +179,9 @@ export class WhatsApp extends EventEmitter {
         }
         this.store.event(type,null,{count:items.length});
       });
-      on('messages.update',updates=>{for(const {key:k,update} of updates){
+      on('messages.update',updates=>{for(const entry of updates){
+        if(!entry?.key?.id || !entry.key.remoteJid)continue;
+        const {key:k,update}=entry;
         const key={...k,remoteJid:this.canonical(k.remoteJid)};
         if(!this.permitted(key.remoteJid))continue;
         const old=this.store.getMessage(key.remoteJid,key.id);
@@ -189,7 +196,12 @@ export class WhatsApp extends EventEmitter {
         this.store.event('message.update',key.remoteJid,{id:key.id,status:update.status,deleted:update.messageStubType===1});
       }});
       on('messages.delete',value=>{
-        if(value.keys)for(const k of value.keys){const key={...k,remoteJid:this.canonical(k.remoteJid)};const old=this.store.getMessage(key.remoteJid,key.id);if(old)this.store.message({...old,deleted:true});if(this.permitted(key.remoteJid))this.store.event('message.delete',key.remoteJid,{id:key.id});}
+        for(const k of value.keys || []){
+          if(!k?.id || !k.remoteJid)continue;
+          const chat=this.canonical(k.remoteJid),old=this.store.getMessage(chat,k.id);
+          if(old)this.store.message({...old,deleted:true});
+          if(this.permitted(chat))this.store.event('message.delete',chat,{id:k.id});
+        }
       });
       // WhatsApp Business labels: names and colors, and which chats and messages carry them.
       on('labels.edit',label=>this.noteLabel(label));
@@ -198,7 +210,7 @@ export class WhatsApp extends EventEmitter {
         const items=Array.isArray(value)?value:[value];
         for(const item of items){const chat=this.canonical(item.key?.remoteJid || item.id);if(chat && this.permitted(chat)){this.store.event(type,chat,item);if(type==='message-receipt.update')this.noteReceipt(chat,item);}}
       });
-      on('chats.delete',ids=>{for(const id of ids)if(this.permitted(id)){this.store.deleteChat(id);this.store.event('chat.delete',id,{id});}});
+      on('chats.delete',ids=>{for(const id of ids)if(id&&this.permitted(id)){this.store.deleteChat(id);this.store.event('chat.delete',id,{id});}});
       return this.status();
     } catch(e) {this.state='disconnected';this.stopped=true;this.error=e.message;throw e;}
   }
@@ -240,14 +252,15 @@ export class WhatsApp extends EventEmitter {
   noteContact(c) { if(c?.lid&&c.id?.endsWith('@s.whatsapp.net'))this.learnLid(c.lid,c.id);if(c?.id?.endsWith('@lid')&&c.phoneNumber)this.learnLid(c.id,c.phoneNumber); }
   noteKey(k) { if(!k)return;this.learnLid(k.remoteJid,k.remoteJidAlt);this.learnLid(k.participant,k.participantAlt); }
   ingest(m,live=true) {
-    this.noteKey(m.key);
-    const chat=this.canonical(m.key?.remoteJid),id=m.key?.id;if(!chat || !id || !this.permitted(chat) || chat==='status@broadcast')return;
+    this.noteKey(m?.key);
+    const chat=this.canonical(m?.key?.remoteJid),id=m?.key?.id;if(!chat || !id || !this.permitted(chat) || chat==='status@broadcast')return;
     let body=this.lib.normalizeMessageContent(m.message) || {};
     if(body.protocolMessage?.editedMessage) {
-      const key=body.protocolMessage.key;
-      const old=this.raw(chat,key?.id);
-      if(old){this.ingest({...old,message:body.protocolMessage.editedMessage},false);const now=this.store.getMessage(chat,key.id);if(now)this.store.message({...now,edited:true});}
-      this.store.event('message.edit',chat,{id:key?.id});return;
+      const targetId=body.protocolMessage.key?.id;
+      if(!targetId)return;
+      const old=this.raw(chat,targetId);
+      if(old){this.ingest({...old,message:body.protocolMessage.editedMessage},false);const now=this.store.getMessage(chat,targetId);if(now)this.store.message({...now,edited:true});}
+      this.store.event('message.edit',chat,{id:targetId});return;
     }
     if(body.protocolMessage) {
       const p=body.protocolMessage;
@@ -328,8 +341,11 @@ export class WhatsApp extends EventEmitter {
   }
   // Live call events reach Relay because it's a linked device: incoming calls ring here too.
   onCall(c) {
+    if(!c?.id)return;
     this.learnLid(c.from,c.callerPn);
-    const chat=this.canonical(c.isGroup&&c.groupJid?c.groupJid:(c.callerPn || c.chatId || c.from)),at=Math.floor(new Date(c.date).getTime()/1000) || Math.floor(Date.now()/1000);
+    const chat=this.canonical(c.isGroup&&c.groupJid?c.groupJid:(c.callerPn || c.chatId || c.from));
+    if(!chat)return;
+    const at=Math.floor(new Date(c.date).getTime()/1000) || Math.floor(Date.now()/1000);
     const live=this._calls || (this._calls=new Map()),state=live.get(c.id) || {};
     const base={video:!!c.isVideo,group:!!c.isGroup,direction:'incoming',callFrom:c.from};
     if(c.status==='offer' || c.status==='ringing'){live.set(c.id,{...state,start:at});this.storeCall(chat,c.id,at,{...base,outcome:'ringing'},true);if(!state.start)this.autoDecline(chat,c,base).catch(()=>{});return;}
