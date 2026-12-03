@@ -1,6 +1,6 @@
 {
   "name": "relay-whatsapp-mcp",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "WhatsApp as 62 MCP tools for Claude and ChatGPT: a self-hosted bridge with account sign-in, several WhatsApp profiles, optional Cloudflare relay and primary/standby failover",
   "keywords": [
     "mcp",
@@ -23,6 +23,7 @@
   },
   "license": "MIT",
   "mcpName": "io.github.viaanshetty3-debug/relay-whatsapp-mcp",
+  "relayUpdateProtocol": 1,
   "type": "module",
   "bin": {
     "relay-whatsapp-mcp": "bin/relay-whatsapp-mcp.mjs"
@@ -51,7 +52,7 @@
   "scripts": {
     "setup": "node setup.mjs",
     "doctor": "node scripts/doctor.mjs",
-    "start": "node src/main.js",
+    "start": "node bin/relay-whatsapp-mcp.mjs start",
     "demo": "node src/main.js --demo",
     "agent": "node src/remote-agent.js",
     "service": "node scripts/relay-service.mjs",

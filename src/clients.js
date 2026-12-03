@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, mkdi
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join, delimiter } from 'node:path';
-import { packageDir as defaultPackageDir, isNpxCache } from './paths.js';
+import { runtimeRoot as defaultPackageDir, isNpxCache } from './paths.js';
 
 export function claudeDesktopConfigPath({ platform = process.platform, home = homedir(), env = process.env } = {}) {
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');

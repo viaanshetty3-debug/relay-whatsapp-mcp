@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { openSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { packageDir } from './paths.js';
+import { autoUpdatesEnabled, packageDir } from './paths.js';
 
 export const isUp = (port, f = fetch) => f(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) }).then(r => r.ok).catch(() => false);
 let pending = null;
@@ -21,7 +21,8 @@ export function ensureBridge(cfg, { up = isUp, start = launch, wait = 15000 } = 
 export function launch(cfg) {
   mkdirSync(cfg.dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(cfg.dir, 'background.log'), 'a', 0o600);
-  const child = spawn(process.execPath, [join(packageDir, 'src', 'main.js')], {
+  const args = autoUpdatesEnabled() ? ['scripts/relay-service.mjs', '--bridge-only'] : ['src/main.js'];
+  const child = spawn(process.execPath, [join(packageDir, args[0]), ...args.slice(1)], {
     detached: true, stdio: ['ignore', log, log], windowsHide: true,
     env: { ...process.env, DATA_DIR: cfg.dir, AUTO_CONNECT: 'true', RELAY_NO_BROWSER: '1' },
   });

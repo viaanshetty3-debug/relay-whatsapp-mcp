@@ -43,7 +43,11 @@ export function createApp(source,config) {
   });
   const cloud=createCloud(config,spaces);
   // Accounts that follow their owner pick up changes from other computers at start and twice an hour.
-  const syncAll=()=>{for(const s of spaces.all())cloud.sync(s).catch(()=>{});};
+  let syncing;
+  const syncAll=()=>{
+    if(app.locals.updateDraining || syncing)return;
+    syncing=Promise.allSettled(spaces.all().map(space=>cloud.sync(space))).finally(()=>{syncing=null;});
+  };
   setTimeout(syncAll,5000).unref();setInterval(syncAll,30*60000).unref();
   const accounts=mountAccounts(app,config,spaces,{cloud});
   const auth=mountOAuth(app,config,spaces,accounts);
@@ -102,6 +106,7 @@ export function createApp(source,config) {
   app.post('/api/pair',async(q,r)=>r.json(await pick(q).wa.pair(String(q.body?.phone || ''))));
   // The voice library (download, test, remove voices). Owner only, and never on a hosted Relay.
   const voiceLibrary=new VoiceLibrary(config),local=(_q,r,next)=>config.production?r.status(403).json({error:'Voices are downloaded on your own computer, not on a hosted Relay.'}):next();
+  app.locals.updateBusy=()=>Boolean(syncing || voiceLibrary.job?.state==='running');
   app.get('/api/voices',local,(_q,r)=>r.json(voiceLibrary.status()));
   app.post('/api/voices/download',local,(q,r)=>r.json(voiceLibrary.start(q.body||{})));
   app.post('/api/voices/cancel',local,(_q,r)=>r.json(voiceLibrary.cancel()));

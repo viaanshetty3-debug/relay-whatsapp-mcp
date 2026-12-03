@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2 — 2026-12-03
+
+### Added
+- Optional automatic updates for running bridges and remote agents managed by Relay’s CLI or background service. Updates use your existing data and WhatsApp session and fall back to the previous release if startup fails.
+
 ## 1.5.1 — 2026-12-03
 
 ### Fixed

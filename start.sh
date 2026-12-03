@@ -15,4 +15,4 @@ if [ -z "$relay_node" ] || [ ! -x "$relay_node" ]; then
   echo 'Node.js 22.13 or newer is required. No working Node executable was found.' >&2
   exit 1
 fi
-exec "$relay_node" src/main.js "$@"
+exec "$relay_node" bin/relay-whatsapp-mcp.mjs start "$@"
