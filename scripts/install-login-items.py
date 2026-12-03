@@ -19,7 +19,7 @@ def main():
             if previous.get('Label')!=label or str(entry) not in previous.get('ProgramArguments',[]):raise RuntimeError('A different service already owns '+label)
         logfile=ROOT/'data'/log
         fd=os.open(str(logfile),os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600);os.close(fd);logfile.chmod(0o600)
-        data={'Label':label,'ProgramArguments':['/bin/sh',str(entry)],'WorkingDirectory':str(ROOT),'RunAtLoad':True,'StandardOutPath':str(logfile),'StandardErrorPath':str(logfile),'ProcessType':'Background'}
+        data={'Label':label,'ProgramArguments':['/bin/sh',str(entry)],'WorkingDirectory':str(ROOT),'RunAtLoad':True,'StandardOutPath':str(logfile),'StandardErrorPath':str(logfile),'ProcessType':'Standard'}
         if kind=='bridge':data['EnvironmentVariables']={'AUTO_CONNECT':'true'}
         fd=os.open(str(path),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
         with os.fdopen(fd,'wb') as stream:plistlib.dump(data,stream)

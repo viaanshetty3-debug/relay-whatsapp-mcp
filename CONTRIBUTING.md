@@ -44,7 +44,7 @@ Every behaviour change needs a test. In particular:
 | --- | --- |
 | `src/whatsapp.js` | Baileys session, history sync, live events |
 | `src/store.js` | SQLite history, durable event cursor, drafts, scheduled jobs |
-| `src/tools.js` | the 37 MCP tools (validated with zod) and the scheduler |
+| `src/tools.js` | the 62 MCP tools (validated with zod) and the scheduler |
 | `src/server.js`, `src/oauth.js` | dashboard API, HTTP MCP, OAuth for public deployments |
 | `src/stdio.js` | local MCP adapter for Claude Desktop / Claude Code |
 | `src/remote-agent.js` | outbound relay agent: polling, failover roles, read handoff |

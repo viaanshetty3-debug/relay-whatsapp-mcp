@@ -138,7 +138,7 @@ $('#auth-tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab
 async function renderSync(){
   const card=$('#sync-card');let s;try{s=await api('/api/sync');}catch{card.hidden=true;return;}
   card.hidden=!s.available;if(!s.available)return;
-  const noPw=state.account&&state.account.hasPassword===false;$('#sync-password-label').textContent=noPw?'Choose a password for this account (12+ characters)':'Your Relay password';$('#sync-password').autocomplete=noPw?'new-password':'current-password';
+  const noPw=state.account&&state.account.hasPassword===false;$('#sync-password-label').textContent=noPw?'Choose a password for this account (10+ characters)':'Your Relay password';$('#sync-password').autocomplete=noPw?'new-password':'current-password';
   $('#sync-start-form').hidden=s.on||s.waitingForCode;$('#sync-code-form').hidden=!s.waitingForCode;$('#sync-actions').hidden=!s.on;
   $('#sync-text').textContent=s.on?`On for ${s.email}. On another computer, sign in to Relay the same way (your sign-in button and passcode, or your email and password), and this account’s profiles and settings appear there.`:s.waitingForCode?'We emailed you a 6-digit code. Enter it to finish.':(noPw?'Off. You signed in without a password. Choose one here to use this account on another computer; it also locks the synced copy.':'Off. Turn it on to sign in to this account from another computer.');
   $('#sync-note').textContent=s.problem||(s.on?'Each computer links WhatsApp once with its own QR code. Your messages stay on your computers. The synced copy is locked with your password, so the Relay Accounts service can’t read it.':'What travels: your name, country and phone, your WhatsApp profile names, and which AI apps you set up, locked with your password. Your messages and the WhatsApp link itself stay on this computer.');
@@ -156,7 +156,7 @@ $('#sync-off').addEventListener('click',guarded(async()=>{if(!confirm('Turn this
 function paintSetup(){
   const el=$('#setup-banner'),s=state.setup;el.hidden=!s;if(!s)return;
   const todo=(state.profiles||[]).filter(p=>p.state!=='connected');
-  const apps=[['claudeDesktop','claude-desktop','Claude Desktop'],['claudeCode','claude-code','Claude Code']].filter(([key])=>s.aiApps[key]&&!s.here[key]);
+  const apps=[['claudeDesktop','claude-desktop','Claude Desktop'],['claudeCode','claude-code','Claude Code'],['cursor','cursor','Cursor']].filter(([key])=>s.aiApps[key]&&!s.here[key]);
   el.innerHTML='<strong>Welcome back.</strong> This account came from your other computer. To finish on this one: '
     +(todo.length?'link WhatsApp for '+todo.map(p=>`<button class="quiet" data-link="${escape(p.id)}">${escape(p.name)} ↗</button>`).join(' '):'WhatsApp is linked.')
     +apps.map(([,app,label])=>` <button class="quiet" data-app="${app}">Add Relay to ${label} ↗</button>`).join('')
@@ -177,7 +177,7 @@ $('#login-form').addEventListener('submit',async e=>{e.preventDefault();token=$(
 $('#logout').addEventListener('click',lock);
 // ----- account sign-in, sign-up, email code and password reset -----
 const COUNTRIES='AF93 AL355 DZ213 AD376 AO244 AG1 AR54 AM374 AU61 AT43 AZ994 BS1 BH973 BD880 BB1 BY375 BE32 BZ501 BJ229 BT975 BO591 BA387 BW267 BR55 BN673 BG359 BF226 BI257 KH855 CM237 CA1 CV238 CF236 TD235 CL56 CN86 CO57 KM269 CG242 CD243 CR506 CI225 HR385 CU53 CY357 CZ420 DK45 DJ253 DM1 DO1 EC593 EG20 SV503 GQ240 ER291 EE372 SZ268 ET251 FJ679 FI358 FR33 GA241 GM220 GE995 DE49 GH233 GR30 GD1 GT502 GN224 GW245 GY592 HT509 HN504 HK852 HU36 IS354 IN91 ID62 IR98 IQ964 IE353 IL972 IT39 JM1 JP81 JO962 KZ7 KE254 KI686 KW965 KG996 LA856 LV371 LB961 LS266 LR231 LY218 LI423 LT370 LU352 MO853 MG261 MW265 MY60 MV960 ML223 MT356 MH692 MR222 MU230 MX52 FM691 MD373 MC377 MN976 ME382 MA212 MZ258 MM95 NA264 NR674 NP977 NL31 NZ64 NI505 NE227 NG234 KP850 MK389 NO47 OM968 PK92 PW680 PS970 PA507 PG675 PY595 PE51 PH63 PL48 PT351 PR1 QA974 RO40 RU7 RW250 KN1 LC1 VC1 WS685 SM378 ST239 SA966 SN221 RS381 SC248 SL232 SG65 SK421 SI386 SB677 SO252 ZA27 KR82 SS211 ES34 LK94 SD249 SR597 SE46 CH41 SY963 TW886 TJ992 TZ255 TH66 TL670 TG228 TO676 TT1 TN216 TR90 TM993 TV688 UG256 UA380 AE971 GB44 US1 UY598 UZ998 VU678 VA39 VE58 VN84 YE967 ZM260 ZW263'.split(' ').map(x=>({code:x.slice(0,2),dial:x.slice(2)}));
-const PASSWORD_RULES=[['12+ characters',p=>p.length>=12],['a lowercase letter',p=>/[a-z]/.test(p)],['an uppercase letter',p=>/[A-Z]/.test(p)],['a number',p=>/\d/.test(p)],['a symbol',p=>/[^A-Za-z0-9]/.test(p)]];
+const PASSWORD_RULES=[['10+ characters',p=>p.length>=10],['a lowercase letter',p=>/[a-z]/.test(p)],['an uppercase letter',p=>/[A-Z]/.test(p)],['a number',p=>/\d/.test(p)],['a symbol',p=>/[^A-Za-z0-9]/.test(p)]];
 let auth={},pendingEmail='';
 const params=new URLSearchParams(location.search);
 function safeNext(){const n=params.get('next')||'';return n.startsWith('/oauth/authorize?')?n:'';}
@@ -284,10 +284,12 @@ async function refreshMessages(scroll=false){
   byId.clear();let date='';container.innerHTML=(more?'<button id="load-more" class="load-more">Load earlier messages ↑</button>':fromPhone?'<button id="load-older" class="load-more">Load older messages from your phone ↑</button>':'')+messages.reverse().map(m=>{
     const d=new Date(m.timestamp*1000).toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'});let divider='';if(d!==date){date=d;divider=`<div class="date-divider">${escape(d)}</div>`;}
     byId.set(m.id,m);
-    const actions=m.kind==='call'?'':`${m.hasMedia&&!m.deleted?'<button data-action="view-media">View media</button><button data-action="download">Download</button>':''}<button data-action="menu" aria-label="Message options" aria-haspopup="menu">⋯</button>`;
+    const ringing=m.kind==='call'&&m.call?.outcome==='ringing'&&Date.now()/1000-m.timestamp<120,canTranscribe=m.media?.voiceNote&&!m.fromMe&&!m.transcript&&!m.deleted;
+    const actions=m.kind==='call'?(ringing?'<button data-action="decline">Decline</button>':''):`${canTranscribe?'<button data-action="transcribe">Transcribe</button>':''}${m.hasMedia&&!m.deleted?'<button data-action="view-media">View media</button><button data-action="download">Download</button>':''}<button data-action="menu" aria-label="Message options" aria-haspopup="menu">⋯</button>`;
     const flags=`${m.starred?' · ★ starred':''}${m.pinned&&(!m.pinnedUntil||m.pinnedUntil*1000>Date.now())?' · 📌 pinned':''}`;
     const attachment=m.media&&!m.deleted?`<div class="attachment-label">${escape([m.media.voiceNote?'Voice note':m.media.kind,m.media.filename,m.media.durationSeconds!=null?m.media.durationSeconds+' sec':''].filter(Boolean).join(' · '))}</div>`:'';
-    return divider+`<article class="message ${m.fromMe?'mine':''} ${m.deleted?'deleted':''} ${m.kind==='call'?'call-entry':''} ${selecting?.has(m.id)?'selected':''}" data-message="${escape(m.id)}">${selecting?`<input type="checkbox" class="pick" aria-label="Select message" ${selecting.has(m.id)?'checked':''}>`:''}<div class="message-author">${m.fromMe?'You':escape(m.pushName || name(chat))}</div><div class="bubble">${escape(m.deleted?'This message was deleted':m.text || (m.media?'Attachment':'['+m.kind+']'))}${attachment}</div><div class="message-meta"><span>${time(m.timestamp)}${m.edited?' · edited':''}${flags}</span><div class="message-actions">${actions}</div></div></article>`;
+    const transcript=m.transcript?.text&&!m.deleted?`<div class="transcript">“${escape(m.transcript.text)}”</div>`:'';
+    return divider+`<article class="message ${m.fromMe?'mine':''} ${m.deleted?'deleted':''} ${m.kind==='call'?'call-entry':''} ${selecting?.has(m.id)?'selected':''}" data-message="${escape(m.id)}">${selecting?`<input type="checkbox" class="pick" aria-label="Select message" ${selecting.has(m.id)?'checked':''}>`:''}<div class="message-author">${m.fromMe?'You':escape(m.pushName || name(chat))}</div><div class="bubble">${escape(m.deleted?'This message was deleted':m.text || (m.media?'Attachment':'['+m.kind+']'))}${attachment}${transcript}</div><div class="message-meta"><span>${time(m.timestamp)}${m.edited?' · edited':''}${flags}</span><div class="message-actions">${actions}</div></div></article>`;
   }).join('');
   if(!messages.length)container.innerHTML='<div class="empty"><h2>Start the conversation.</h2><p>Only messages synced by WhatsApp appear here.</p></div>';
   if($('#load-more'))$('#load-more').onclick=guarded(async()=>{const old=container.scrollHeight;pageSize=Math.min(500,pageSize+100);await refreshMessages();container.scrollTop=container.scrollHeight-old;});
@@ -395,6 +397,14 @@ $('#messages').addEventListener('click',guarded(async e=>{
     case 'menu':e.stopPropagation();$('#msg-menu').hidden?openMenu(button,id):closeMenu();break;
     case 'download':{toast('Downloading attachment…');const media=await tool('download_media',{chat:selected,id});download(await mediaBlob(media),media.filename);break;}
     case 'view-media':await showMedia(selected,id);break;
+    case 'decline':await tool('decline_call',{chat:selected,callId:id});await refreshMessages(true);toast('Call declined');break;
+    case 'transcribe':{
+      const chat=selected;button.disabled=true;button.textContent='Transcribing…';
+      try{const r=await tool('transcribe_voice_note',{chat,id,waitSeconds:20});await refreshMessages();
+        if(r.status==='failed')throw new Error(r.error||'Transcription failed');
+        if(r.status!=='complete'){toast('Still transcribing; the text will appear under the voice note');for(let i=0;i<12&&selected===chat;i++){await new Promise(x=>setTimeout(x,5000));await refreshMessages();if(byId.get(id)?.transcript)break;}}}
+      catch(e){await refreshMessages();throw e;}
+      break;}
   }
 }));
 $('#composer').addEventListener('submit',guarded(async e=>{
@@ -417,6 +427,7 @@ $('#attach-menu').addEventListener('click',guarded(async e=>{
     case 'poll':$('#poll-form').reset();$('#poll-error').textContent='';$('#poll-dialog').showModal();break;
     case 'event':$('#event-form').reset();$('#event-error').textContent='';$('#event-dialog').showModal();break;
     case 'contact':$('#contact-form').reset();$('#contact-error').textContent='';$('#contact-dialog').showModal();break;
+    case 'voice':$('#voice-form').reset();$('#voice-error').textContent='';$('#voice-dialog').showModal();loadVoiceInfo();break;
   }
 }));
 async function sendFrom(dialogId,errorId,run){
@@ -433,6 +444,83 @@ $('#event-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#eve
   await tool('send_event',{chat,name:$('#event-name').value.trim(),description:$('#event-description').value.trim()||undefined,startTime:iso($('#event-start').value),endTime:iso($('#event-end').value)});});});
 $('#contact-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#contact-dialog','#contact-error',async chat=>{
   await tool('send_contact',{chat,name:$('#contact-name').value.trim(),phone:$('#contact-phone').value.trim()});});});
+async function loadVoiceInfo(){
+  try{
+    const caps=(await tool('media_capabilities')).speech||{},settings=await tool('voice_settings');
+    $('#voice-engine').textContent=caps.ready?'Voice: '+caps.voice+(caps.natural?'':' (basic). '+(caps.setup||'')):(caps.setup||'No voice is available on this computer.');
+    $('#voice-current').textContent=settings.voice?'Speaking voice: '+settings.voice+'.':'';$('#vs-transcribe').checked=!!settings.autoTranscribe;$('#vs-decline').checked=!!settings.autoDecline;$('#vs-message').value=settings.autoDeclineMessage||'';$('#vs-limit').value=settings.maxVoiceNotesPerHour||10;$('#vs-names').value=Object.entries(settings.pronunciations||{}).map(([k,v])=>k+' = '+v).join('\n');
+  }catch(e){$('#voice-engine').textContent='Could not check the voice: '+e.message;}
+}
+$('#voice-form').addEventListener('submit',e=>{e.preventDefault();const button=$('#voice-send');button.disabled=true;button.textContent='Making the voice note…';
+  sendFrom('#voice-dialog','#voice-error',async chat=>{
+    await tool('send_voice_note',{chat,text:$('#voice-text').value.trim(),speed:$('#voice-speed').value,disclose:$('#voice-disclose').checked,requestId:crypto.randomUUID()});
+  }).finally(()=>{button.disabled=false;button.textContent='Send voice note ↗';});});
+$('#voice-save').onclick=guarded(async()=>{await tool('voice_settings',{autoTranscribe:$('#vs-transcribe').checked,autoDecline:$('#vs-decline').checked,autoDeclineMessage:$('#vs-message').value.trim()||undefined,maxVoiceNotesPerHour:Number($('#vs-limit').value)||undefined,pronunciations:Object.fromEntries($('#vs-names').value.split('\n').map(l=>l.split('=').map(x=>x.trim())).filter(p=>p.length===2&&p[0]&&p[1]))});toast('Voice settings saved');});
+// Voice library: download, test and choose a voice in any language from here, no terminal needed.
+const vl={data:null,current:'',timer:null,key:'',open:new Set(),audio:null,last:''};
+const vlMB=n=>n>=1000?(n/1000).toFixed(1)+' GB':n+' MB';
+async function vlLoad(){
+  try{
+    const [data,settings]=await Promise.all([api('/api/voices'),tool('voice_settings')]);
+    vl.data=data;vl.current=settings.voice||'';vlRender();
+    const state=data.job?.state||'';
+    if(state==='running'&&!vl.timer)vl.timer=setInterval(vlLoad,1000);
+    if(state!=='running'&&vl.timer){clearInterval(vl.timer);vl.timer=null;}
+    if(vl.last==='running'&&state==='done')toast(data.job.kind==='engine'?'Voice engine installed':'Download finished');
+    if(vl.last==='running'&&state==='error')$('#vl-error').textContent=data.job.error||'The download failed';
+    vl.last=state;if(state==='running')$('#vl-error').textContent='';
+  }catch(e){$('#vl-error').textContent=e.message;}
+}
+function vlRender(){
+  const d=vl.data;if(!d)return;
+  const job=d.job,running=job?.state==='running';
+  $('#vl-summary').textContent=`${d.voices.length} voices in ${d.languageCount} languages · ${d.installedCount} downloaded`;
+  $('#vl-engine').hidden=d.engineReady;$('#vl-install').disabled=running;
+  $('#vl-progress').hidden=!running;
+  if(running){const pct=job.total?Math.min(100,Math.round(100*job.done/job.total)):0;if(job.kind==='engine')$('#vl-bar').removeAttribute('value');else $('#vl-bar').value=pct;$('#vl-progress-text').textContent=job.kind==='engine'?(job.message||'Installing…'):`${pct}% · ${job.finished} of ${job.voices} voices · ${job.current}`;}
+  const all=$('#vl-all');all.hidden=!d.engineReady||!d.missingMB;all.disabled=running;all.textContent=`Download all languages (${vlMB(d.missingMB)})`;
+  const q=$('#vl-search').value.trim().toLowerCase(),f=$('#vl-filter').value,key=[d.installedCount,q,f,vl.current,d.engineReady,running].join('|');
+  if(key===vl.key)return;vl.key=key;
+  const inUse=vl.current.split('@')[0],groups=new Map();
+  for(const v of d.voices){
+    if(f==='installed'&&!v.installed||f==='available'&&v.installed)continue;
+    if(q&&![v.languageName,v.country,v.language,v.id].some(x=>x.toLowerCase().includes(q)))continue;
+    const g=groups.get(v.languageName)||[];g.push(v);groups.set(v.languageName,g);
+  }
+  const off=!d.engineReady||running?' disabled':'';
+  $('#vl-list').innerHTML=[...groups].sort((x,y)=>x[0].localeCompare(y[0])).map(([lang,list])=>{
+    const have=list.filter(v=>v.installed).length,missing=list.filter(v=>!v.installed).reduce((n,v)=>n+v.mb,0);
+    return `<details data-lang="${escape(lang)}"${vl.open.has(lang)||q?' open':''}><summary>${escape(lang)} <small>· ${list.length} voice${list.length===1?'':'s'}${have?` · ${have} downloaded`:''}</small></summary>${missing?`<p><button type="button" class="quiet" data-vl="lang" data-lang="${escape(lang)}"${off}>Download all ${escape(lang)} voices (${vlMB(missing)})</button></p>`:''}${list.map(v=>`<div class="vl-row" data-id="${escape(v.id)}"><span class="vl-name"><strong>${escape(v.name)}</strong> <small>${escape(v.country)} · ${escape(v.quality)}${v.speakers>1?' · '+v.speakers+' speakers':''}</small></span><span class="vl-actions">${v.installed?`${v.speakers>1?`<input class="vl-speaker" type="number" min="0" max="${v.speakers-1}" value="0" title="Speaker number" aria-label="Speaker number">`:''}<button type="button" data-vl="test">▶ Test</button><button type="button" data-vl="use">${inUse===v.id?'✓ In use':'Use'}</button><button type="button" class="quiet" data-vl="remove">Remove</button>`:`<button type="button" data-vl="get"${off}>Download (${vlMB(v.mb)})</button>`}</span></div>`).join('')}</details>`;
+  }).join('')||'<p class="blank-state">No voices match.</p>';
+}
+async function vlTest(row){
+  const speaker=row.querySelector('.vl-speaker')?.value,button=row.querySelector('[data-vl="test"]');button.disabled=true;
+  try{
+    const res=await fetch(withProfile('/api/voices/test'),{method:'POST',headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify({voice:row.dataset.id,speaker:speaker===undefined?undefined:Number(speaker),text:$('#vl-text').value.trim()||undefined})});
+    if(!res.ok)throw new Error((await res.json()).error||'The test failed');
+    const url=URL.createObjectURL(await res.blob());vl.audio?.pause();vl.audio=new Audio(url);vl.audio.onended=()=>URL.revokeObjectURL(url);await vl.audio.play();
+  }finally{button.disabled=false;}
+}
+async function vlStart(body,question){
+  if(question&&!confirm(question))return;
+  $('#vl-error').textContent='';vl.last='running';await api('/api/voices/download',body);await vlLoad();
+}
+$('#vl-open').onclick=guarded(async()=>{vl.key='';$('#voices-dialog').showModal();await vlLoad();});
+$('#voices-dialog').addEventListener('close',()=>{vl.audio?.pause();clearInterval(vl.timer);vl.timer=null;});
+$('#vl-search').addEventListener('input',()=>vlRender());$('#vl-filter').addEventListener('change',()=>vlRender());
+$('#vl-install').onclick=guarded(async()=>{$('#vl-error').textContent='';vl.last='running';await api('/api/voices/install-engine',{});await vlLoad();});
+$('#vl-cancel').onclick=guarded(async()=>{await api('/api/voices/cancel',{});await vlLoad();});
+$('#vl-all').onclick=guarded(()=>vlStart({all:true},`Download every voice (${vlMB(vl.data.missingMB)})? This can take a long time and uses that much disk space. You can cancel at any time.`));
+$('#vl-list').addEventListener('toggle',e=>{const g=e.target.dataset?.lang;if(g){e.target.open?vl.open.add(g):vl.open.delete(g);}},true);
+$('#vl-list').addEventListener('click',guarded(async e=>{
+  const b=e.target.closest('button[data-vl]');if(!b)return;
+  const row=b.closest('.vl-row'),action=b.dataset.vl;
+  if(action==='get')await vlStart({ids:[row.dataset.id]});
+  else if(action==='lang'){const g=vl.data.voices.filter(v=>v.languageName===b.dataset.lang&&!v.installed);await vlStart({ids:g.map(v=>v.id)},`Download ${g.length} ${b.dataset.lang} voice${g.length===1?'':'s'} (${vlMB(g.reduce((n,v)=>n+v.mb,0))})?`);}
+  else if(action==='test')await vlTest(row);
+  else if(action==='use'){const n=row.querySelector('.vl-speaker')?.value,v=vl.data.voices.find(x=>x.id===row.dataset.id);await tool('voice_settings',{voice:row.dataset.id+(v.speakers>1?'@'+(Number(n)||0):'')});toast('This voice will be used for voice notes');vl.key='';await vlLoad();loadVoiceInfo();}
+  else if(action==='remove'){if(!confirm('Remove this voice from this computer? You can download it again later.'))return;await api('/api/voices/remove',{id:row.dataset.id});vl.key='';await vlLoad();}
+}));
 $('#file-input').addEventListener('change',guarded(async()=>{
   const file=$('#file-input').files[0];$('#file-input').value='';if(!file||!selected)return;if(file.size>500*1024*1024)throw new Error('Choose an attachment up to 500 MB');
   const chat=selected,caption=$('#message-input').value;if(!confirm(`Send ${file.name} to ${name(chat)}?`))return;
@@ -531,10 +619,12 @@ function renderIntegrations(){
 async function addLocalApp(app){
   const r=await api('/api/local-apps/'+app,{}),out=$('#local-apps-result');out.hidden=false;
   if(app==='claude-desktop')out.textContent=r.changed?`Added. Quit and reopen Claude Desktop, then ask it about your WhatsApp.${r.backup?' Your previous Claude settings were saved next to the file.':''}`:'Claude Desktop is already set up.';
+  else if(app==='cursor')out.textContent=r.changed?`Added. Cursor picks it up within a few seconds (or reopen it), then ask the agent about your WhatsApp.${r.backup?' Your previous Cursor MCP settings were saved next to the file.':''}`:'Cursor is already set up.';
   else out.textContent=!r.installed?'Claude Code isn’t installed on this computer.':r.added?'Added to Claude Code. Start claude and ask about your WhatsApp.':'Claude Code reported a problem: '+(r.error||'unknown');
 }
 $('#add-claude-desktop').onclick=guarded(()=>addLocalApp('claude-desktop'));
 $('#add-claude-code').onclick=guarded(()=>addLocalApp('claude-code'));
+$('#add-cursor').onclick=guarded(()=>addLocalApp('cursor'));
 $('.copy-config').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#claude-config').textContent);toast('Local MCP configuration copied.');});
 $('#copy-url').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#mcp-url').textContent);toast('MCP URL copied');});
 const samples={get_messages:()=>({chat:selected||chats[0]?.id||'15551234567@s.whatsapp.net'}),send_message:()=>({chat:selected||chats[0]?.id||'15551234567@s.whatsapp.net',text:'Hello!'}),search_messages:()=>({query:'meeting'}),wait_updates:()=>({after:state.cursor||0,timeoutSeconds:5}),list_chats:()=>({}),status:()=>({})};
@@ -585,3 +675,5 @@ async function startEvents(){
     if(!controller.signal.aborted)await new Promise(r=>{const timer=setTimeout(r,2000);controller.signal.addEventListener('abort',()=>{clearTimeout(timer);r();},{once:true});});
   }
 }
+// The page's security policy blocks inline onclick, so every dialog's × is handled here.
+document.addEventListener('click',e=>{const b=e.target.closest?.('.dialog-close');if(b)b.closest('dialog')?.close();});

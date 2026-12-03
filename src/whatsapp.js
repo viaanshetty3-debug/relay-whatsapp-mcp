@@ -8,12 +8,16 @@ import pino from 'pino';
 import { hasLinkedCredentials } from './session-state.js';
 import { useEncryptedAuthState, sealAuthFolder, readAuthFile } from './vault.js';
 import { mediaInfo, MEDIA_KINDS, MEDIA_LIMIT } from './media.js';
+import { voiceSettings } from './voice-settings.js';
 
 // ----- call logs -----
 // WhatsApp reports calls three ways: live call events on this linked device, "missed call" notices,
 // and call-log entries inside chats. Relay keeps one entry per call in the chat, like WhatsApp does.
 const MISSED_STUBS={40:{video:false},41:{video:true},45:{video:false,group:true},46:{video:true,group:true}};
 const OUTCOMES=['answered','missed','failed','declined','answered on another device','ongoing','silenced (Do Not Disturb)','silenced (unknown caller)'];
+// A profile-photo notice carries only {id, imgUrl}. For unsaved contacts WhatsApp sends a privacy hash instead of the contact,
+// and Baileys then reports an ID that is not the contact (it can even be your own number). Don't create a contact row from it.
+export function isPhotoNoticeForUnknown(raw,existing) {return !existing&&Object.keys(raw).every(k=>k==='id'||k==='imgUrl');}
 export function callText({video,direction,outcome,durationSecs,group}) {
   const what=`${group?'group ':''}${video?'video':'voice'} call`;
   const length=durationSecs>0?(durationSecs>=60?`${Math.floor(durationSecs/60)} min ${durationSecs%60} s`:`${durationSecs} s`):'';
@@ -22,6 +26,25 @@ export function callText({video,direction,outcome,durationSecs,group}) {
   const head=`${video?'📹':'📞'} ${direction==='outgoing'?'Outgoing ':direction==='incoming'?'Incoming ':''}${what}`;
   return [head,outcome&&outcome!=='answered'&&outcome!=='ended'?outcome:'',length].filter(Boolean).join(' · ');
 }
+// Business messages with buttons, lists or templates keep their text in other fields; replies to them too.
+export function interactiveText(c) {
+  if (!c || typeof c !== 'object') return '';
+  const t = c.hydratedTemplate || c.hydratedFourRowTemplate || c.fourRowTemplate;
+  const parts = [c.contentText, c.description, c.title, t?.hydratedContentText, t?.hydratedTitleText, c.body?.text, c.header?.title,
+    c.selectedDisplayText, c.footerText, c.footer?.text]
+    .filter(v => typeof v === 'string' && v.trim());
+  const options = [...(c.buttons || []).map(b => b.buttonText?.displayText), ...(c.sections || []).flatMap(x => (x.rows || []).map(r => r.title)),
+    ...(t?.hydratedButtons || []).map(b => b.quickReplyButton?.displayText || b.urlButton?.displayText || b.callButton?.displayText),
+    ...(c.nativeFlowMessage?.buttons || []).map(b => { try { return JSON.parse(b.buttonParamsJson || '{}').display_text; } catch { return ''; } })]
+    .filter(v => typeof v === 'string' && v.trim());
+  const text = [...new Set(parts)].join('\n');
+  return options.length ? `${text}${text ? '\n' : ''}[Options: ${options.join(' | ')}]` : text;
+}
+
+// WhatsApp counts down to logging out a linked device that never shows itself as online, even while it is
+// connected. Relay appears online for a few seconds once a day to prevent that (RELAY_PRESENCE_KEEPALIVE=false turns it off).
+const KEEPALIVE_MS = 24 * 3600 * 1000, KEEPALIVE_FIRST_MS = 60 * 1000, KEEPALIVE_ONLINE_MS = 3000;
+
 export class WhatsApp extends EventEmitter {
   constructor(store,config,library) {
     super(); this.store=store;this.config=config;this.state='disconnected';this.qr=null;this.stopped=true;this.attempt=0;this.lib=library;this.credentialWrites=Promise.resolve();
@@ -77,6 +100,16 @@ export class WhatsApp extends EventEmitter {
     return this.cachedWebVersion||null;
   }
 
+  keepAlive(sock) {
+    clearTimeout(this.keepAliveTimer);
+    if (process.env.RELAY_PRESENCE_KEEPALIVE === 'false') return;
+    const beat = async () => {
+      if (this.sock !== sock || this.stopped) return;
+      try { await sock.sendPresenceUpdate('available'); await new Promise(r => setTimeout(r, KEEPALIVE_ONLINE_MS)); if (this.sock === sock) await sock.sendPresenceUpdate('unavailable'); } catch {}
+      if (this.sock === sock && !this.stopped) { this.keepAliveTimer = setTimeout(beat, KEEPALIVE_MS); this.keepAliveTimer.unref?.(); }
+    };
+    this.keepAliveTimer = setTimeout(beat, KEEPALIVE_FIRST_MS); this.keepAliveTimer.unref?.();
+  }
   async start() {
     if(!this.stopped && ['connecting','connected','pairing'].includes(this.state)) return this.status();
     const invalidSession=this.state==='logged_out' || existsSync(resolve(this.config.dir,'auth-invalid'));
@@ -106,7 +139,7 @@ export class WhatsApp extends EventEmitter {
       on('creds.update',()=>{this.credentialWrites=this.credentialWrites.then(saveCreds);return this.credentialWrites;});
       on('connection.update',async ({connection,qr,lastDisconnect})=>{
         if(qr) { const image=await QRCode.toDataURL(qr);if(this.sock!==sock || this.stopped)return;this.state='pairing';this.qr=image;this.error=null;this.emit('status',this.status()); }
-        if(connection==='open') {this.state='connected';this.qr=null;this.error=null;this.attempt=0;this.emit('status',this.status());try{this.repairStored();}catch{}this.resolveLids().catch(()=>{}).then(()=>{try{this.repairMentions();}catch{}});}
+        if(connection==='open') {this.keepAlive(sock);this.state='connected';this.qr=null;this.error=null;this.attempt=0;this.emit('status',this.status());try{this.repairStored();}catch{}this.resolveLids().catch(()=>{}).then(()=>{try{this.repairMentions();}catch{}});}
         if(connection==='close') {
           await this.credentialWrites;
           if(this.sock!==sock || this.stopped)return;
@@ -133,7 +166,10 @@ export class WhatsApp extends EventEmitter {
       on('messages.upsert',({messages,type})=>{for(const m of messages)this.ingest(m,type==='notify');});
       for(const type of ['chats.upsert','chats.update','contacts.upsert','contacts.update'])on(type,items=>{
         for(const raw of items){
-          if(type.startsWith('contacts')){this.noteContact(raw);if(this.permitted(raw.id))this.store.put('contacts',raw);continue;}
+          if(type.startsWith('contacts')){
+            // A profile-photo notice can arrive with an ID that is not a contact (a privacy hash, or your own number). Don't invent a contact from it.
+            if(isPhotoNoticeForUnknown(raw,this.store.getRow('contacts',raw.id)))continue;
+            this.noteContact(raw);if(this.permitted(raw.id))this.store.put('contacts',raw);continue;}
           const item={...raw,id:this.canonical(raw.id)};if(this.permitted(item.id))this.store.put('chats',item);
         }
         this.store.event(type,null,{count:items.length});
@@ -155,6 +191,9 @@ export class WhatsApp extends EventEmitter {
       on('messages.delete',value=>{
         if(value.keys)for(const k of value.keys){const key={...k,remoteJid:this.canonical(k.remoteJid)};const old=this.store.getMessage(key.remoteJid,key.id);if(old)this.store.message({...old,deleted:true});if(this.permitted(key.remoteJid))this.store.event('message.delete',key.remoteJid,{id:key.id});}
       });
+      // WhatsApp Business labels: names and colors, and which chats and messages carry them.
+      on('labels.edit',label=>this.noteLabel(label));
+      on('labels.association',({type,association})=>this.noteLabelAssociation(type,association));
       for(const type of ['messages.reaction','message-receipt.update','presence.update','groups.update','group-participants.update'])on(type,value=>{
         const items=Array.isArray(value)?value:[value];
         for(const item of items){const chat=this.canonical(item.key?.remoteJid || item.id);if(chat && this.permitted(chat)){this.store.event(type,chat,item);if(type==='message-receipt.update')this.noteReceipt(chat,item);}}
@@ -230,17 +269,19 @@ export class WhatsApp extends EventEmitter {
     const kind=Object.keys(body).find(k=>!['messageContextInfo','senderKeyDistributionMessage'].includes(k));
     if(!kind)return;
     const content=body[kind];
-    const sender=(m.key.participant&&this.canonical(m.key.participant)) || (m.key.fromMe?this.sock?.user?.id:chat);
+    const sender=String((m.key.participant&&this.canonical(m.key.participant)) || (m.key.fromMe?this.sock?.user?.id:chat) || '').replace(/:\d+@/,'@');
     if(!m.key.fromMe&&m.pushName)this.notePushName(sender,m.pushName);
     const mentioned=(content?.contextInfo?.mentionedJid || []).filter(j=>typeof j==='string');
-    const text=this.withNames(body.conversation || content?.text || content?.caption || content?.name || content?.displayName || '',mentioned);
+    const text=this.withNames(body.conversation || content?.text || content?.caption || content?.name || content?.displayName || interactiveText(content) || '',mentioned);
+    const forwarded=!!content?.contextInfo?.isForwarded;
     const timestamp=Number(m.messageTimestamp || Math.floor(Date.now()/1000));
     const media=mediaInfo({message:body});
-    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
+    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
     const fresh=this.store.message(value);
     const oldChat=this.store.getChat(chat);
     this.store.put('chats',{id:chat,...(!oldChat?.conversationTimestamp || timestamp>=Number(oldChat.conversationTimestamp)?{conversationTimestamp:timestamp,preview:text}:{}),...(!m.key.fromMe&&m.pushName&&!chat.endsWith('@g.us')&&!oldChat?.name?{name:m.pushName}:{})});
     if(live&&fresh)this.store.event('message',chat,{...value,raw:undefined});
+    if(live&&fresh&&!value.fromMe&&media?.voiceNote)this.emit('voice-note',{chat,id});
   }
   // Decrypts an encrypted edit ("Message Edit"): key = HKDF(original messageSecret, id + original author
   // + editor + "Message Edit"), AES-256-GCM. Returns the inner message (a protocolMessage edit) or null.
@@ -290,8 +331,8 @@ export class WhatsApp extends EventEmitter {
     this.learnLid(c.from,c.callerPn);
     const chat=this.canonical(c.isGroup&&c.groupJid?c.groupJid:(c.callerPn || c.chatId || c.from)),at=Math.floor(new Date(c.date).getTime()/1000) || Math.floor(Date.now()/1000);
     const live=this._calls || (this._calls=new Map()),state=live.get(c.id) || {};
-    const base={video:!!c.isVideo,group:!!c.isGroup,direction:'incoming'};
-    if(c.status==='offer' || c.status==='ringing'){live.set(c.id,{...state,start:at});return this.storeCall(chat,c.id,at,{...base,outcome:'ringing'},true);}
+    const base={video:!!c.isVideo,group:!!c.isGroup,direction:'incoming',callFrom:c.from};
+    if(c.status==='offer' || c.status==='ringing'){live.set(c.id,{...state,start:at});this.storeCall(chat,c.id,at,{...base,outcome:'ringing'},true);if(!state.start)this.autoDecline(chat,c,base).catch(()=>{});return;}
     if(c.status==='accept'){live.set(c.id,{...state,accepted:at});return this.storeCall(chat,c.id,at,{...base,outcome:'answered'},true);}
     if(c.status==='reject'){live.delete(c.id);return this.storeCall(chat,c.id,at,{...base,outcome:'declined'},true);}
     if(c.status==='timeout'){live.delete(c.id);return this.storeCall(chat,c.id,at,{...base,outcome:'missed'},true);}
@@ -301,6 +342,39 @@ export class WhatsApp extends EventEmitter {
       const outcome=state.accepted?'answered':(this.store.getMessage(chat,c.id)?.call?.outcome==='ringing'?'missed':undefined);
       return this.storeCall(chat,c.id,at,{...base,...(outcome?{outcome}:{}),...(durationSecs?{durationSecs}:{})},true);
     }
+  }
+  // Optional (off by default): decline a ringing one-to-one call and text the caller once in a while, so a call doesn't go unanswered.
+  async autoDecline(chat,c,base) {
+    const settings=voiceSettings(this.store);
+    if(!settings.autoDecline||base.group||chat.endsWith('@g.us')||!this.sock?.rejectCall||this.state!=='connected')return;
+    await this.sock.rejectCall(c.id,c.from);
+    this.storeCall(chat,c.id,Math.floor(Date.now()/1000),{...base,outcome:'declined'},true);
+    const key='auto-decline:'+chat,last=Number(this.store.kv(key)||0),now=Date.now();
+    if(now-last>600000){this.store.kv(key,now);await this.send(chat,{text:settings.autoDeclineMessage});} // one text per caller per 10 minutes
+  }
+  // ----- WhatsApp Business labels -----
+  labels() { return this.store.kv('labels') || {}; }
+  noteLabel(l) {
+    if(!l?.id)return;const all=this.labels();
+    all[l.id]={...(all[l.id]||{}),id:String(l.id),name:l.name ?? all[l.id]?.name ?? '',color:l.color ?? all[l.id]?.color ?? 0,deleted:!!l.deleted,...(l.predefinedId?{predefinedId:String(l.predefinedId)}:{})};
+    this.store.kv('labels',all);this.store.event('label',null,{label:all[l.id]});
+  }
+  noteLabelAssociation(type,a) {
+    if(!a?.labelId||!a.chatId)return;
+    const all=this.store.kv('label-links') || {},chat=this.canonical(a.chatId),key=a.messageId?`${chat} ${a.messageId}`:chat;
+    const set=new Set(all[a.labelId] || []);type==='remove'?set.delete(key):set.add(key);all[a.labelId]=[...set];
+    this.store.kv('label-links',all);
+  }
+  labelLinks() { return this.store.kv('label-links') || {}; }
+  // The phone's app: "smba"/"smbi" is WhatsApp Business (Android/iPhone); labels exist only there.
+  business() { const p=this.sock?.authState?.creds?.platform;return p?String(p).startsWith('smb'):undefined; }
+  // Send a message WhatsApp's own format describes but Baileys' sendMessage doesn't build (list and
+  // interactive replies), quoting the message it answers.
+  async sendProto(chat,message,quoted) {
+    const sock=this.connected();
+    const m=this.lib.generateWAMessageFromContent(chat,message,{userJid:sock.user.id,...(quoted?{quoted}:{})});
+    await sock.relayMessage(chat,m.message,{messageId:m.key.id});
+    this.ingest(m,true);return {id:m.key.id,chat,key:m.key,status:'submitted'};
   }
   connected() { if(this.state!=='connected' || !this.sock)throw new Error('WhatsApp is not connected. Pair it in the dashboard first.');return this.sock; }
   // Remembers who got and who read one of your messages, for "Info" in the dashboard.
@@ -344,5 +418,5 @@ export class WhatsApp extends EventEmitter {
   }
   // Unlinks this device from the WhatsApp account (used when a profile is removed).
   async logout() {const sock=this.sock;if(sock&&this.state==='connected'){try{await sock.logout();}catch{}}await this.stop();}
-  async stop() {this.stopped=true;clearTimeout(this.retry);const sock=this.sock;this.sock=null;sock?.end(new Error('Bridge stopped'));await this.credentialWrites;this.state='disconnected';this.qr=null;this.emit('status',this.status());}
+  async stop() {this.stopped=true;clearTimeout(this.retry);clearTimeout(this.keepAliveTimer);const sock=this.sock;this.sock=null;sock?.end(new Error('Bridge stopped'));await this.credentialWrites;this.state='disconnected';this.qr=null;this.emit('status',this.status());}
 }

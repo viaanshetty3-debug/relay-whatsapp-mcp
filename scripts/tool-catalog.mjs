@@ -31,7 +31,8 @@ for (const tool of catalog) {
     else if (Array.isArray(schema.enum) && Array.isArray(props[name].enum)) props[name].enum = [...new Set([...props[name].enum, ...schema.enum])];
   }
 }
-if (!catalog.some(t => t.name === 'list_profiles')) catalog.push(byName.get('list_profiles'));
+// New bridge tools join the catalog with the bridge's own description (list_profiles included).
+for (const tool of live) if (!catalog.some(t => t.name === tool.name)) catalog.push(tool);
 const text = JSON.stringify(catalog, null, 2) + '\n';
 if (process.argv.includes('--check')) {
   if (current !== text) { console.error('✗ relay tool catalog is out of date: run node scripts/tool-catalog.mjs'); process.exit(1); }

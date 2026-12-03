@@ -56,7 +56,7 @@ async function laptop(t, { dir = mkdtempSync(join(tmpdir(), 'relay-acct-')), svc
   const open = cfg => { const store = new Store(resolve(cfg.dir, 'bridge.sqlite')); return new Bridge(store, new DemoWhatsApp(store, cfg), cfg); };
   const config = { dir, port, base: 'http://127.0.0.1:' + port, token: 'root'.repeat(16), allowed: new Set(), demo: false, readOnly: false,
     mailer: { send: async m => { sent.push(m); } }, accountsUrl: svc ? SERVICE : null, accountsPublicKey: svc?.pub, fetch: svc?.fetchImpl || (async () => { throw new TypeError('fetch failed'); }),
-    claudeDesktopPath: join(dir, 'claude_desktop_config.json'), ...extra };
+    claudeDesktopPath: join(dir, 'claude_desktop_config.json'), cursorPath: join(dir, 'cursor-mcp.json'), ...extra };
   const main = open(config), spaces = new Spaces(config, new Profiles(config, main, { open }), { open, openProfile: open });
   server.on('request', createApp(spaces, config));
   const close = async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); await spaces.stop(); main.store.close(); };
@@ -135,6 +135,12 @@ test('two accounts on one computer: separate WhatsApp profiles, chats, AI client
   assert.deepEqual(Object.keys(claude).sort(), ['whatsapp', 'whatsapp-bob-work-example']);
   assert.equal(claude['whatsapp-bob-work-example'].env.RELAY_ACCOUNT, bobId);
   assert.equal(claude.whatsapp.env.RELAY_ACCOUNT, undefined);
+  // "Add to Cursor" does the same in Cursor's file, with the stdio transport named.
+  const cursorAdded = (await call('/api/local-apps/cursor', { body: {} })).json;
+  assert.equal(cursorAdded.name, 'whatsapp-bob-work-example');
+  const cursor = JSON.parse(readFileSync(pc.config.cursorPath, 'utf8')).mcpServers['whatsapp-bob-work-example'];
+  assert.equal(cursor.type, 'stdio');
+  assert.equal(cursor.env.RELAY_ACCOUNT, bobId);
 
   // An AI client approved while Bob is in front can reach Bob's WhatsApp only.
   const redirect = 'https://client.example/cb', verifier = 'v'.repeat(50), challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -309,7 +315,7 @@ test('an account made with Google or GitHub has no password: turning on sync cho
 
   // A weak choice is refused and nothing is stored; a good one becomes the account's password once sync starts.
   let r = await a('/api/sync/start', { body: { password: 'short' } });
-  assert.equal(r.status, 400); assert.match(r.json.error, /at least 12 characters/);
+  assert.equal(r.status, 400); assert.match(r.json.error, /at least 10 characters/);
   assert.equal(store.kv('account:owner').passwordHash, undefined);
   r = await a('/api/sync/start', { body: { password: PASS } });
   assert.equal(r.status, 200, r.text); assert.equal(r.json.waitingForCode, true);

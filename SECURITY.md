@@ -64,6 +64,24 @@ Since 1.2.0 each data folder has its own random 256-bit key, and Relay encrypts 
 - **Your bridge keeps the two keys** in its (encrypted at rest) database so it can sync changes. Anyone who can already read that database has the account's data anyway.
 - **Turning sync off** deletes the service's copy. Other computers keep their local accounts.
 
+## Voice notes and calls
+
+- Text-to-speech and transcription run on your own computer. The text for a voice note is written to a short-lived private file (mode 0600, in the `speech` folder of your data directory) while the audio is made, then deleted, even if sending fails. Nothing is sent to a cloud voice service.
+- An incoming voice note's transcript is stored under the message, inside your encrypted database like the message itself.
+- AI voice notes are labeled by default, limited per chat per hour, and respect `READ_ONLY` and `ALLOWED_CHATS` like every other write.
+- Relay cannot place or answer calls or hear call audio (the WhatsApp library it uses does not support calls). It can see calls and decline a ringing one. Auto-decline and auto-transcribe are off until you turn them on.
+- "Enable Voice.command" downloads one voice file (about 63 MB) from the pinned revision of `rhasspy/piper-voices` and refuses it if its SHA-256 doesn't match. Piper itself is installed from PyPI at a pinned version into a private virtual environment (`.voice-venv`).
+- The Voice library (dashboard) downloads voice files from the pinned revision of `rhasspy/piper-voices` over HTTPS, one file at a time to a temporary name, and keeps a file only if its size and MD5 match the pinned catalog (`deploy/piper-catalog.json`); anything else is deleted. MD5 is Piper's published checksum, so it guards against corruption and a changed or wrong file at that revision, not against a malicious source; the pin to a git commit is the integrity anchor. The download routes need the owner token, are refused when `NODE_ENV=production` (hosted), refuse a download that would leave under 1 GB free, and there is one download at a time. The AI cannot start a download; it can only list voices and use installed ones.
+- An audio file sent with `send_media` and `voiceNote: true` is converted by ffmpeg in the same private `speech` folder and deleted after sending. The file comes from the AI's upload, never from a path on your computer.
+
+## Link previews
+
+When a message has a link, Relay fetches that page to build the preview card, like the WhatsApp app does on your phone. An AI writes those messages, so the fetch is locked down: only `http`/`https` on ports 80 and 443, no addresses with passwords, at most three redirects, five seconds and 512 KB for the page (3 MB for its picture), and every connection, including each redirect, is refused if the name points to a private, local or reserved address (checked at connect time, so DNS tricks don't get around it). If anything fails, the message is sent without a preview. `linkPreview: false` skips the fetch entirely. The site sees your computer's IP address, as it would see your phone's.
+
+## Staying linked
+
+WhatsApp counts down to logging out a linked device that never appears online ("Logging out in N days" under Linked devices), even while it is connected. So once a day Relay marks itself online for about three seconds and then offline again. During those seconds your contacts may see you as "online". To turn it off, set `RELAY_PRESENCE_KEEPALIVE=false` (WhatsApp may then ask you to open the linked device again every few weeks).
+
 ## Prompt-injection safeguards
 
 Anyone who can message you can put text in front of your AI. Relay treats all WhatsApp content (message text, captions, file names, documents, transcripts, contact and group names) as **untrusted data**:

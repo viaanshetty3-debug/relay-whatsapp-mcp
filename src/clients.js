@@ -24,14 +24,27 @@ export function localServerEntry(config, { account, packageDir = defaultPackageD
   return { command: execPath, args: [join(packageDir, 'bin', 'relay-whatsapp-mcp.mjs'), 'mcp'], env: extra };
 }
 
+// Cursor reads ~/.cursor/mcp.json on every platform ("Global configuration" in Cursor's MCP docs).
+export function cursorConfigPath({ home = homedir() } = {}) { return join(home, '.cursor', 'mcp.json'); }
+export const cursorInstalled = ({ home = homedir() } = {}) => existsSync(join(home, '.cursor'));
+
 // Adds (or updates) the "whatsapp" server in Claude Desktop's config, keeping everything else.
 // A config that isn't valid JSON is left alone: we never overwrite something we can't read.
 export function addToClaudeDesktop(config, { path = claudeDesktopConfigPath(), name = 'whatsapp', entry = localServerEntry(config) } = {}) {
+  return addToJsonConfig(path, 'Claude Desktop', name, entry);
+}
+
+// Cursor: same file format, in ~/.cursor/mcp.json, with the transport named.
+export function addToCursor(config, { path = cursorConfigPath(), name = 'whatsapp', entry = localServerEntry(config) } = {}) {
+  return addToJsonConfig(path, 'Cursor', name, { type: 'stdio', ...entry });
+}
+
+function addToJsonConfig(path, app, name, entry) {
   let current = {};
   if (existsSync(path)) {
     const text = readFileSync(path, 'utf8');
     try { current = text.trim() ? JSON.parse(text) : {}; }
-    catch { throw new Error(`Claude Desktop's settings file isn't valid JSON, so Relay didn't change it: ${path}`); }
+    catch { throw new Error(`${app}'s settings file isn't valid JSON, so Relay didn't change it: ${path}`); }
     if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error(`Unexpected content in ${path}; Relay didn't change it.`);
   }
   const before = JSON.stringify(current.mcpServers?.[name]);

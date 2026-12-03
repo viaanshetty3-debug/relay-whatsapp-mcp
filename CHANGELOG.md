@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.5.0 — 2026-12-03
+
+### Added
+- **Messages from one person** (`sender` on `get_messages` and `search_messages`): "what did Raj say in the class group?". Older databases get a one-time, automatic upgrade (a `sender` column).
+- **The conversation around a message:** `search_messages` takes `context` (the messages just before and after each hit), and `get_messages` takes `around` (a message id).
+- **Send an audio file as a voice note:** `send_media` with `voiceNote: true` converts mp3, m4a, wav and other audio into a playable WhatsApp voice note.
+- **@-mentions** in `send_message` (`mentions`), so the people tagged in a group are notified.
+- **Add to Cursor:** a dashboard button, `npx relay-whatsapp-mcp connect` and a one-click install link set Relay up in Cursor.
+- README: a real Claude answer through Relay at the top, and a Connect Cursor section.
+- **Stickers:** `send_media` with `kind: sticker` sends a .webp as it is, or turns a picture, GIF or short video into a 512×512 WhatsApp sticker (animated ones too).
+- **Link previews:** `send_message` shows a preview card (title, description, picture) under the first link, like the WhatsApp app. Relay builds it itself and never fetches private or local addresses (`linkPreview: false` turns it off).
+- **Tap buttons in business messages:** `choose_option` lists the buttons and list options of a booking, order or delivery message and sends your choice, quoting it.
+- **WhatsApp Business labels:** the `labels` tool lists, creates, renames, recolors and deletes labels and puts them on chats or messages (Business accounts only).
+- **Voice notes for Claude and ChatGPT.** `send_voice_note` speaks text as a WhatsApp voice note, with a proper waveform, using a voice on your own computer: the natural **Piper** voice (one-time **Enable Voice.command**, 63 MB, checksum-pinned) or the system voice (macOS `say`, Windows speech, espeak-ng). Nothing goes to a cloud voice service. Slow, normal or fast; long text becomes several notes. By default a short "🤖 AI-generated voice note" line is sent first so people know it is not your own voice, and at most 10 AI voice notes go to one chat per hour. `list_voices` lists the voices.
+- **Transcribe voice notes.** `transcribe_voice_note` turns an incoming voice note into text locally (the Whisper setup from *Enable Media Analysis*) and keeps the text under the voice note, where `get_messages` and the dashboard show it. Optional **auto-transcribe** does it for every new incoming voice note.
+- **Calls you can see and decline.** `list_calls` lists calls (incoming, missed, declined, answered on another device); `decline_call` declines a call that is ringing and can text the caller. Optional **auto-decline** declines incoming one-to-one calls and texts the caller (at most once per 10 minutes each).
+- **Voice library: every Piper language, downloaded from the dashboard.** The full catalog (183 voices, 53 languages, 2,000+ speakers) ships in the package; the voice files do not (about 12 GB). Dashboard > 🎙 > *Choose a voice or download languages…* lets you download one voice, a language, or everything with a progress bar and Cancel, test a voice with ▶, choose it with *Use*, and remove it. Files come from Piper's public collection at a pinned revision and are checked against its MD5 before they count as installed. `list_voices` accepts `language` to browse the catalog; `send_voice_note` accepts any installed voice (`fr_FR-siwis-medium`, or `en_GB-vctk-medium@12` for a numbered speaker), and `voice_settings` has a default `voice`. Only the owner can download, and never on a hosted Relay. Also installs the voice engine itself from the dashboard. `python3 scripts/setup-voice.py --list/--voice/--language/--all` does the same from a terminal.
+- **Pronunciation list.** Voice settings take `word = how to say it` lines (up to 50) so names are spoken right; only the audio changes, never the text.
+- **`RELAY_TOOLSET`** lets you offer your AI fewer tools (`core`, or `core,voice,groups`...) to save context. Default is all of them.
+- `voice_settings` (and a **Voice settings** panel in the dashboard) controls all of this. Everything that acts on its own is off until you turn it on. 62 tools.
+- **Dashboard:** 🎙 *Voice note (spoken by AI)* in the paperclip menu, **Transcribe** on incoming voice notes, transcripts under them, **Decline** on a ringing call. Practice mode has a working voice too.
+- Not included: placing or answering calls and live call audio. WhatsApp's own apps can do it, but the library Relay uses (Baileys) cannot, and reverse-engineering the call system would risk a ban. Voice notes are the supported way to talk.
+
+### Fixed
+- **Staying linked.** WhatsApp can count down to logging out a linked device that never shows itself online ("Logging out in N days", reported by other WhatsApp bridges). Relay now appears online for about three seconds once a day so that doesn't happen (`RELAY_PRESENCE_KEEPALIVE=false` turns it off).
+- **Search ignores accents and case:** "jose" finds "José", "cafe" finds "Café", in plain and encrypted databases.
+- **Business messages with buttons, lists or templates** were stored with empty text; their text and options are kept now. Forwarded messages are marked `forwarded`.
+- Phone numbers are accepted as people write them ("+65 9111 0001", "(555) 010-0001").
+- Your own messages are filed under your number without the device suffix.
+- `list_chats` and `list_contacts` no longer return raw internal rows (message secrets, media keys, tokens, identity keys, thumbnails). Chats return `id`, `name`, `unreadCount`, `conversationTimestamp` and `preview`; contacts return `id`, `name`, `notify` and `verifiedName` (only the fields that have a value).
+- `list_starred`, `list_links`, `list_calls` and the counts in `get_contact_info` filter in the database instead of loading up to 100,000 messages into memory. Older databases get a one-time, automatic upgrade (a `starred` column).
+- The MCP server reported version 1.1.0; it now reports the real package version. `status` counts `list_profiles`, so it agrees with the tools clients see.
+- A profile-photo notice from someone who isn't in your contacts no longer creates a bogus contact row. For unsaved people WhatsApp sends a privacy hash, and Baileys reports an ID that isn't the contact.
+
+- The × button in dashboard dialogs did nothing (the page's security policy blocks inline click handlers); it works now.
+
+### Changed
+- **Automatic WhatsApp library updates.** A daily job checks for a new Baileys release; when one passes lint and every test, it is released on its own as the next minor version (for example 1.5.0 → 1.6.0). A failing update, or a new major Baileys version, opens an issue instead of releasing.
+- **Passwords need at least 10 characters** (was 12), on the server and in every password field.
+- README: step-by-step quick start and a Connect ChatGPT section.
+- Tests no longer hang on Windows when a folder is still open; CI jobs have time limits.
+
 ## 1.4.1 — 2026-12-02
 
 ### Fixed

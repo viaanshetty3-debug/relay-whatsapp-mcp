@@ -42,7 +42,9 @@ async function start(t, extra = {}) {
 
 test('password and profile rules', () => {
   assert.deepEqual(passwordProblems(GOOD, { email: 'ada@example.com', name: 'Ada Lovelace' }), []);
-  assert.ok(passwordProblems('short').includes('at least 12 characters'));
+  assert.ok(passwordProblems('short').includes('at least 10 characters'));
+  assert.deepEqual(passwordProblems('Abcdef12!x'), [], 'exactly 10 characters is allowed');
+  assert.ok(passwordProblems('Abcde12!x').includes('at least 10 characters'), '9 characters is not');
   assert.ok(passwordProblems('alllowercase1!x').includes('an uppercase letter'));
   assert.ok(passwordProblems('Lovelace-Rocks-99', { name: 'Ada Lovelace' }).includes('no parts of your name or email'));
   assert.ok(passwordProblems('MyPassword!2026').includes('no common words or repeated characters'));

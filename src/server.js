@@ -8,8 +8,9 @@ import { mcpServer } from './tools.js';
 import { Profiles } from './profiles.js';
 import { Spaces } from './spaces.js';
 import { createCloud } from './cloud.js';
+import { VoiceLibrary } from './voice-library.js';
 import { root } from './config.js';
-import { localServerEntry, addToClaudeDesktop, addToClaudeCode } from './clients.js';
+import { localServerEntry, addToClaudeDesktop, addToClaudeCode, addToCursor } from './clients.js';
 
 // Accepts a Bridge, a Profiles (one account) or a Spaces (several accounts on this computer).
 export function createApp(source,config) {
@@ -92,12 +93,21 @@ export function createApp(source,config) {
     const name=serverName(q.space),entry=localEntry(q.space);
     if(q.params.app==='claude-desktop'){const out=addToClaudeDesktop(config,{name,entry,...(config.claudeDesktopPath?{path:config.claudeDesktopPath}:{})});cloud.noteApp(q.space,'claudeDesktop');return r.json({...out,name});}
     if(q.params.app==='claude-code'){const out=addToClaudeCode(config,{name,entry,...(config.run?{run:config.run}:{})});if(out.added)cloud.noteApp(q.space,'claudeCode');return r.json({...out,name});}
+    if(q.params.app==='cursor'){const out=addToCursor(config,{name,entry,...(config.cursorPath?{path:config.cursorPath}:{})});cloud.noteApp(q.space,'cursor');return r.json({...out,name});}
     r.status(404).json({error:'Unknown app'});
   });
   app.post('/api/connect',async (q,r)=>r.json(await pick(q).wa.start()));
   app.post('/api/disconnect',async(q,r)=>{await pick(q).wa.stop();r.json({ok:true});});
   app.post('/api/history',async(q,r)=>{const b=pick(q);if(!b.wa.loadOlder)return r.status(400).json({error:'Older messages can\'t be loaded in demo mode.'});const chat=String(q.body?.chat||'');b.check(chat);r.json(await b.wa.loadOlder(chat));});
   app.post('/api/pair',async(q,r)=>r.json(await pick(q).wa.pair(String(q.body?.phone || ''))));
+  // The voice library (download, test, remove voices). Owner only, and never on a hosted Relay.
+  const voiceLibrary=new VoiceLibrary(config),local=(_q,r,next)=>config.production?r.status(403).json({error:'Voices are downloaded on your own computer, not on a hosted Relay.'}):next();
+  app.get('/api/voices',local,(_q,r)=>r.json(voiceLibrary.status()));
+  app.post('/api/voices/download',local,(q,r)=>r.json(voiceLibrary.start(q.body||{})));
+  app.post('/api/voices/cancel',local,(_q,r)=>r.json(voiceLibrary.cancel()));
+  app.post('/api/voices/remove',local,(q,r)=>r.json(voiceLibrary.remove(String(q.body?.id||''))));
+  app.post('/api/voices/install-engine',local,(_q,r)=>r.json(voiceLibrary.installEngine()));
+  app.post('/api/voices/test',local,async(q,r)=>{const t=await voiceLibrary.test(q.body||{});try{r.set('Cache-Control','no-store').type(t.mimetype).send(t.buffer||readFileSync(t.path));}finally{t.cleanup?.();}});
   app.post('/api/tools/:name',async(q,r)=>r.json({result:await q.space.router.call(q.params.name,q.body || {},typeof q.query.profile==='string'?q.query.profile:undefined)}));
   app.get('/api/media/:fileId',(q,r,next)=>{try{const entry=pick(q).mediaFile(q.params.fileId);if(!entry.complete)throw new Error('Upload is incomplete');r.set('Content-Type',entry.mimeType);r.sendFile(entry.path,error=>{if(error)next(error);});}catch(error){next(error);}});
   app.get('/api/events',(q,r)=>{

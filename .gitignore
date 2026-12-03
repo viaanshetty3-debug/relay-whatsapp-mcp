@@ -49,3 +49,5 @@ __pycache__/
 # Secrets written by `npm run setup`
 .secrets.json
 .env.backup-*
+.voice-venv/
+.voice-models/
