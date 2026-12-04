@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0 — 2026-12-04
+
+### Changed
+- **WhatsApp library updated:** Baileys 7.0.0 → 7.0.1. Released automatically after all tests passed; nothing else changed.
+
 ## 1.5.2 — 2026-12-03
 
 ### Added
