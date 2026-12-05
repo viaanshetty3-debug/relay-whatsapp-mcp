@@ -419,7 +419,9 @@ Relay secrets: `WA_AGENT_KEY`, `WA_CLIENT_KEY` ([relay-worker/.env.example](rela
 
 ## Troubleshooting
 
-**Start with `npm run doctor`.** It catches most of the problems below automatically.
+For a local setup check before starting Relay, run `npm run doctor -- --offline` in a clone or `relay-whatsapp-mcp doctor --offline` after a global install. It checks Node and the setup file, prints the next step, and exits with status 1 if setup needs attention.
+
+**Start with `npm run doctor` for connection problems.** It catches most of the problems below automatically.
 
 | Symptom | Fix |
 | --- | --- |

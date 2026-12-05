@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { command, defaultDataDir, envFile, home } from '../src/paths.js';
 
@@ -112,7 +113,36 @@ function checkAutostart(platform = process.platform, home = homedir(), env = pro
 
 const ICON = { ok: '✓', warn: '!', fail: '✗', info: '·' };
 
+function offlineDoctor() {
+  if (checkNode().status === 'fail') {
+    console.log('Install Node.js 22.13 or newer, then run the offline check again.');
+    return 1;
+  }
+
+  let settings;
+  try {
+    settings = parseEnv(readFileSync(envFile, 'utf8'));
+  } catch (error) {
+    console.log(error.code === 'ENOENT'
+      ? `Setup file missing. Run ${command('setup')}.`
+      : 'Cannot read setup file. Check its location and permissions.');
+    return 1;
+  }
+
+  const checks = checkEnv({ ...settings, ...process.env }, true);
+  if (checks.some(check => check.status === 'fail')) {
+    console.log(`Setup needs attention. Review your configuration or run ${command('setup')}.`);
+    return 1;
+  }
+  console.log(`Local settings passed the offline check. Next, run ${command('start')}.`);
+  return 0;
+}
+
 async function main() {
+  if (process.argv.slice(2).includes('--offline')) {
+    process.exitCode = offlineDoctor();
+    return;
+  }
   const envPath = envFile;
   const envFileExists = existsSync(envPath);
   if (envFileExists) process.loadEnvFile(envPath);
