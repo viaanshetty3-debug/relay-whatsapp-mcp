@@ -61,6 +61,22 @@ test('setup: client configs are valid JSON and only include remote keys when con
   assert.equal(claudeDesktopConfigPath('linux','/home/a'),null);
   assert.equal(nodeVersionOk('22.12.0'),false);assert.equal(nodeVersionOk('22.13.0'),true);assert.equal(nodeVersionOk('24.0.0'),true);
 });
+test('setup CLI reports incomplete input and accepts a complete sequence of defaults', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-setup-input-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = input => spawnSync(process.execPath, [join(repo, 'bin', 'relay-whatsapp-mcp.mjs'), 'setup'], {
+    input, encoding: 'utf8', env: { ...process.env, RELAY_HOME: dir }, timeout: 10000,
+  });
+  for (const input of ['', '1\n']) {
+    const result = run(input);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Input ended before setup was complete/);
+    assert.equal(existsSync(join(dir, '.env')), false);
+  }
+  assert.equal(run('\n\n').status, 0);
+  assert.ok(existsSync(join(dir, '.env')));
+});
+
 test('setup: interactive run writes .env and secret files without echoing hidden input',()=>{
   const dir=mkdtempSync(join(tmpdir(),'relay-setup-'));
   try{

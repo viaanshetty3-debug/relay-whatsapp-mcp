@@ -41,6 +41,17 @@ test('adding to Claude Desktop keeps your other settings, backs them up, and nev
   assert.equal(readFileSync(path, 'utf8'), '{ broken');
 });
 
+test('connecting a client accepts a UTF-8 BOM and backs up the original bytes', t => {
+  const path = join(tmp(t), 'client.json');
+  const original = '\uFEFF{"mcpServers":{"existing":{"command":"fixture"}}}';
+  writeFileSync(path, original);
+  const { backup } = addToClaudeDesktop(cfg, { path });
+  assert.equal(readFileSync(backup, 'utf8'), original);
+  const { mcpServers } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(mcpServers.existing, { command: 'fixture' });
+  assert.deepEqual(mcpServers.whatsapp, localServerEntry(cfg));
+});
+
 test('Claude Code is set up with its own command when it is installed', () => {
   const calls = [], entry = { command: '/usr/bin/node', args: ['relay', 'mcp'], env: { DATA_DIR: '/d' } };
   const run = (cmd, args) => { calls.push(args.join(' ')); return { status: 0 }; };

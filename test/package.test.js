@@ -2,7 +2,7 @@
 // metadata, and what `npm pack` would publish.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,15 @@ test('bin: help and --version work without a WhatsApp session', () => {
   assert.equal(execFileSync(process.execPath, [bin, '--version'], { encoding: 'utf8' }).trim(), pkg.version);
   const help = execFileSync(process.execPath, [bin, 'help'], { encoding: 'utf8' });
   for (const cmd of ['setup', 'start', 'doctor', 'service', 'autostart', 'mcp']) assert.match(help, new RegExp('^  ' + cmd + ' ', 'm'));
+});
+
+test('bin: unknown commands print usage guidance and exit with status 2', () => {
+  const bin = join(repo, pkg.bin['relay-whatsapp-mcp']);
+  for (const name of ['unknown', 'constructor', 'toString']) {
+    const result = spawnSync(process.execPath, [bin, name], { encoding: 'utf8' });
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.trim(), `Unknown command "${name}". Run: npx relay-whatsapp-mcp help`);
+  }
 });
 
 test('npm pack: only source, scripts and docs; never .env, sessions, keys or tests', () => {
