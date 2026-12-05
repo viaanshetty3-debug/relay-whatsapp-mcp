@@ -174,11 +174,22 @@ function prompter() {
   const lines = [];
   let waiting = null;
   rl.on('line', line => { if (waiting) { const w = waiting; waiting = null; w(line); } else lines.push(line); });
-  const ask = (question, { secret = false } = {}) => new Promise(res => {
+  let closed = false;
+  rl.on('close', () => {
+    closed = true;
+    if (waiting) { const done = waiting; waiting = null; done(); }
+  });
+  const ask = (question, { secret = false } = {}) => new Promise((res, reject) => {
     process.stdout.write(question);
     muted = secret && process.stdin.isTTY;
-    const done = answer => { muted = false; res(answer.trim()); };
-    if (lines.length) done(lines.shift()); else waiting = done;
+    const done = answer => {
+      muted = false;
+      if (answer === undefined) reject(new Error('Input ended before setup was complete. Run setup again and answer each prompt.'));
+      else res(answer.trim());
+    };
+    if (lines.length) done(lines.shift());
+    else if (closed) done();
+    else waiting = done;
   });
   return { ask, close: () => rl.close() };
 }

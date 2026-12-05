@@ -42,7 +42,7 @@ export function addToCursor(config, { path = cursorConfigPath(), name = 'whatsap
 function addToJsonConfig(path, app, name, entry) {
   let current = {};
   if (existsSync(path)) {
-    const text = readFileSync(path, 'utf8');
+    const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
     try { current = text.trim() ? JSON.parse(text) : {}; }
     catch { throw new Error(`${app}'s settings file isn't valid JSON, so Relay didn't change it: ${path}`); }
     if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error(`Unexpected content in ${path}; Relay didn't change it.`);

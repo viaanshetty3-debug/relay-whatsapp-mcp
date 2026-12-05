@@ -30,7 +30,7 @@ if (name === 'help' || name === '--help' || name === '-h') {
   process.exit(0);
 }
 if (name === '--version' || name === '-v') { console.log(version); process.exit(0); }
-if (!COMMANDS[name]) { console.error(`Unknown command "${name}". Run: npx relay-whatsapp-mcp help`); process.exit(2); }
+if (!Object.hasOwn(COMMANDS, name)) { console.error(`Unknown command "${name}". Run: npx relay-whatsapp-mcp help`); process.exit(2); }
 
 if (name === 'start' || name === 'mcp') loadEnv();
 const target = name === 'start' && autoUpdatesEnabled() && !rest.includes('--demo')
