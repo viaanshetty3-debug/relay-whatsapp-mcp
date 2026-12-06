@@ -40,6 +40,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Smoke-test the installed npm tarball
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        timeout-minutes: 5
+        run: bash test/packed-offline-smoke.sh
       - name: Relay worker tests
         working-directory: relay-worker
         run: npm test
