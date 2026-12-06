@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 — 2026-12-06
+
+### Added
+
+- Run `relay-whatsapp-mcp doctor --offline` before starting Relay to check Node.js and your local setup. It prints the next step without contacting services or displaying configuration values.
+
 ## 1.7.0 — 2026-12-05
 
 ### Changed
