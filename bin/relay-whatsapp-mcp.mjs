@@ -14,7 +14,7 @@ const COMMANDS = {
   service: ['scripts/relay-service.mjs', 'run the bridge (and relay agent, if configured) with automatic restarts'],
   autostart: ['scripts/install-autostart.mjs', 'start Relay at login (--dry-run, --uninstall)'],
   connect: ['scripts/connect.mjs', 'add Relay to Claude Desktop, Claude Code and Cursor on this computer'],
-  doctor: ['scripts/doctor.mjs', 'check the install and say what to fix'],
+  doctor: ['scripts/doctor.mjs', 'check the install (--offline checks local setup only)'],
   agent: ['src/remote-agent.js', 'run only the relay agent'],
   mcp: ['src/stdio.js', 'stdio MCP server for Claude Desktop / Claude Code (starts the bridge if it isn\'t running)'],
 };
