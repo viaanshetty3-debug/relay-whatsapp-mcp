@@ -57,3 +57,18 @@ test('dashboard logs in, renders chats, sends and edits, saves drafts, schedules
   assert.deepEqual(errors,[]);
   click('#logout');assert.equal($('#workspace').hidden,true);assert.equal(w.sessionStorage.getItem('relay-token'),null);
 });
+
+test('feedback toast announces status and lets pointer clicks reach the composer', t => {
+  const readAsset = name => readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
+  const dom = new JSDOM(readAsset('index.html'));
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const style = document.createElement('style');
+  style.textContent = readAsset('style.css');
+  document.head.append(style);
+
+  const toast = document.getElementById('toast');
+  toast.hidden = false;
+  assert.equal(toast.getAttribute('role'), 'status');
+  assert.equal(dom.window.getComputedStyle(toast).pointerEvents, 'none');
+});
