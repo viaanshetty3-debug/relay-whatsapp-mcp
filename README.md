@@ -33,13 +33,17 @@
 
 ## Quickstart with npx
 
-Needs [Node.js 22.13+](https://nodejs.org). Nothing to clone:
+Use [Node.js 22.13 or later](https://nodejs.org). On its first run, `npx` may download Relay.
 
-```bash
-npx relay-whatsapp-mcp
-```
+| Try sample chats | Connect your WhatsApp |
+| --- | --- |
+| [Watch the sample inbox](docs/dashboard-demo.gif) without an account, or launch the practice dashboard with `npx relay-whatsapp-mcp demo`. | Run `npx relay-whatsapp-mcp` to start your own dashboard, then follow the connection steps below. |
 
-Then:
+**Practice dashboard.** Look for `WhatsApp AI Bridge — DEMO` in the terminal and open the printed dashboard address (normally <http://127.0.0.1:8787>). On a fresh profile, the interactive demo shows Relay’s account screen before the sample inbox. It uses pretend WhatsApp data and needs no WhatsApp account or phone scan. Press **Ctrl+C** in the terminal to stop the demo before starting the real dashboard.
+
+**Optional setup check.** Before starting your own dashboard, run `npx relay-whatsapp-mcp doctor --offline` to check local settings. If the setup file is missing, it exits with status 1 and suggests `npx relay-whatsapp-mcp setup`. Accept the defaults for a local-only setup and repeat the check. Status 0 means the local settings passed. Once Relay is running, use `npx relay-whatsapp-mcp doctor` to diagnose connectivity.
+
+**Connect your WhatsApp**
 
 1. Your browser opens <http://127.0.0.1:8787>. **Create your account** with Google, GitHub or email.
 2. Click **Connect WhatsApp** and scan the QR code from your phone: **WhatsApp → Settings → Linked devices → Link a device**.
@@ -59,7 +63,7 @@ Claude Code: `claude mcp add whatsapp -- npx -y relay-whatsapp-mcp mcp`. Claude 
 Cursor: the same block in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project).
 </details>
 
-Try it without a WhatsApp account first: `npx relay-whatsapp-mcp demo` (sample chats). `npx relay-whatsapp-mcp doctor` checks everything; `help` lists all commands. Your private files (`.env`, the WhatsApp session, data) live in `~/.relay-whatsapp-mcp`, never inside npm's folders; set `RELAY_HOME` to change that. If Claude Desktop reports that `npx` was not found, put the full path from `which npx` (`where npx` on Windows) in `"command"`. To run Relay at login, install it permanently with `npm install -g relay-whatsapp-mcp`, then run `relay-whatsapp-mcp autostart`. The optional Cloudflare relay (Claude on your phone, failover) is deployed from a clone: see the [5-minute quickstart](#5-minute-quickstart).
+Run `npx relay-whatsapp-mcp help` to list all commands. Your private files (`.env`, the WhatsApp session, data) live in `~/.relay-whatsapp-mcp`, never inside npm's folders; set `RELAY_HOME` to change that. If Claude Desktop reports that `npx` was not found, put the full path from `which npx` (`where npx` on Windows) in `"command"`. To run Relay at login, install it permanently with `npm install -g relay-whatsapp-mcp`, then run `relay-whatsapp-mcp autostart`. The optional Cloudflare relay (Claude on your phone, failover) is deployed from a clone: see the [5-minute quickstart](#5-minute-quickstart).
 
 ### Automatic updates for a running bridge
 
