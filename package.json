@@ -1,6 +1,6 @@
 {
   "name": "relay-whatsapp-mcp",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "WhatsApp as 62 MCP tools for Claude and ChatGPT: a self-hosted bridge with account sign-in, several WhatsApp profiles, optional Cloudflare relay and primary/standby failover",
   "keywords": [
     "mcp",
@@ -65,7 +65,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@whiskeysockets/baileys": "7.2.0",
+    "@whiskeysockets/baileys": "7.2.1",
     "audio-decode": "^2.2.3",
     "express": "5.3.0",
     "nodemailer": "10.1.7",
