@@ -308,6 +308,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | --- | :-: | --- |
 | **Chats and messages** | | |
 | `status` | 🟢 | Connection state, live event cursor, counts and capabilities |
+| `list_profiles` | 🟢 | The WhatsApp profiles linked to this Relay (id, name, connection state, phone); pass one as `profile` to any other tool to use that WhatsApp |
 | `list_chats` | 🟢 | Chats with names, unread counts, previews and exact chat IDs (JIDs) |
 | `list_contacts` | 🟢 | Search contact names and WhatsApp IDs |
 | `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Never sends read receipts |
@@ -435,8 +436,8 @@ For a local setup check before starting Relay, run `npm run doctor -- --offline`
 | `409 Another Mac agent is already connected` | Two devices are using different `RELAY_AGENT_ID`s. A standby must reuse the primary's ID. |
 | A send timed out and "may have executed" | Intended behaviour: check the chat with `get_messages` before trying again. Relay never retries writes automatically. |
 | Both devices answer for a few seconds | Harmless overlap during failover; each request is still handled exactly once. |
-| Auto-start doesn't start (macOS) | `launchctl print gui/$(id -u)/com.example.whatsapp-relay.service` and `data/service.log`. |
-| Auto-start doesn't start (Linux) | `systemctl --user status whatsapp-relay` and `journalctl --user -u whatsapp-relay`. |
+| Auto-start doesn't start (macOS) | `launchctl print gui/$(id -u)/com.example.whatsapp-relay.service` and `data/service.log`. That is the default label; if you set `RELAY_LAUNCHD_PREFIX` in `.env`, use that prefix followed by `.service`. |
+| Auto-start doesn't start (Linux) | `systemctl --user status whatsapp-relay.service` and `journalctl --user -u whatsapp-relay.service`. |
 | Auto-start doesn't start (Windows) | Task Scheduler → *WhatsApp Relay* → History, and `data\service.log`. |
 | Port 8787 in use | Set `PORT=8789` in `.env` (and re-run `npm run setup -- --print` for new configs). |
 
