@@ -13,6 +13,8 @@
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/claude-reads-whatsapp.png" alt="Asked &quot;What did I miss on WhatsApp? Is there anything I need to reply to?&quot;, Claude uses Relay's list_chats and get_messages tools and answers: two chats need a reply (Alex wants the project notes; the Weekend crew group is waiting for you to confirm Saturday at 10), one needs nothing, and it has not sent anything." width="760"></p>
 <p align="center"><sub>A real Claude answer through Relay, using the sample chats from <code>npx relay-whatsapp-mcp demo</code>. Claude reads; it only sends when you ask.</sub></p>
 
+<p align="center"><a href="https://viaanshetty3-debug.github.io/relay-whatsapp-mcp/try/"><strong>▶ Try the dashboard in your browser</strong></a><br><sub>Sample chats, no sign-in, nothing to install. Nothing is sent.</sub></p>
+
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/dashboard-demo.gif" alt="The Relay dashboard in demo mode: an inbox of sample chats, opening a conversation, sending a reply, and adding a second WhatsApp profile called Work." width="820"></p>
 <p align="center"><sub>Demo mode with sample chats (<code>npx relay-whatsapp-mcp demo</code>). Your real chats never leave your computer.</sub></p>
 
