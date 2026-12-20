@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.16.0 — 2026-12-20
+
+### Added
+- **Brief messages:** `get_messages`, `search_messages` and `list_starred` take `format: "brief"`: only id, name, local time, text and a media label, about half the size of compact. Set `RELAY_MESSAGE_FORMAT` for a default and `RELAY_TIME_ZONE` for the times.
+- **Big PDFs:** `analyze_media` mode `pages` returns up to 10 chosen pages as pictures with their text, so a large PDF no longer needs dozens of `read_media_chunk` calls.
+- **Poll results:** new `get_poll_results` tool reads the votes Relay has already seen for one poll. It never requests updates or sends receipts.
+- **Quick replies:** save replies in the dashboard and insert one into the message box. Nothing is sent until you press Send.
+- **Group join requests:** `get_group` with `includeJoinRequests` lists pending requests for groups you administer. It never approves or denies them.
+
+### Fixed
+- Media downloads, delivery status in `message_info`, contact search and compact message output.
+- Expired media links are refreshed through your phone once, then retried once.
+- Media downloads run three at a time and the rest wait in order (`MEDIA_DOWNLOAD_CONCURRENCY`, 1 to 6).
+- `media_capabilities` says why local media analysis is off (missing Python, broken link, failed Python), and setup rebuilds a broken environment.
+- Dashboard: "Load older messages" waits for older messages to arrive and stops if you switch chats.
+
+### Changed
+- The daily Baileys job refuses to release when Relay's own version isn't a plain x.y.z number. Minor bumps have no ceiling, so automatic releases continue past 1.19.x.
+- README says plainly that automatic Baileys releases add no features.
+- 1.15.0 also included the demo-first quickstart (#10), clickable toasts (#11), a header that fits narrow screens (#12), README fixes (#14) and the Try Relay demo page (#15).
+
 ## 1.15.0 — 2026-12-18
 
 ### Changed

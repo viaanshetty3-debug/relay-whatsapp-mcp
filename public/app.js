@@ -23,6 +23,7 @@ function lock(signOut=true){signOut=signOut!==false;streamAbort?.abort();clearTi
   (hadToken||!signOut?Promise.resolve():fetch('/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{})).then(()=>showAuth()).catch(()=>{});}
 // Clears everything on screen that belongs to one account or WhatsApp profile.
 function resetWorkspace(){
+  clearQuickReplies();
   profile='main';try{localStorage.setItem('relay-profile',profile);}catch{}
   streamAbort?.abort();clearTimeout(refreshTimer);selected=null;replyTo=null;editing=null;events=[];chats=[];$('#message-input').value='';$('#reply-bar').hidden=true;
   $('#view-inbox').classList.remove('chat-open');$('#search-results').hidden=true;$('#messages').hidden=false;$('#chat-list').innerHTML='';
@@ -32,7 +33,7 @@ function resetWorkspace(){
 function paintStatus(){
   const badge=$('#connection-state');badge.textContent=state.state==='connected'?'Connected':state.state==='pairing'?'Ready to pair':state.state==='connecting'?'Connecting…':'Disconnected';badge.classList.toggle('connected',state.state==='connected');
   $('#connect').textContent=state.state==='connected'?'Manage connection ↗':'Connect WhatsApp ↗';$('#demo-badge').hidden=!state.demo;$('#read-only').textContent=state.readOnly?'· Read-only mode':'';
-  const disabled=!selected || state.readOnly || state.state!=='connected';$('#message-input').disabled=!selected || state.readOnly;$('#send').disabled=disabled;
+  $('#quick-replies').disabled=!selected || state.readOnly;const disabled=!selected || state.readOnly || state.state!=='connected';$('#message-input').disabled=!selected || state.readOnly;$('#send').disabled=disabled;
   for(const id of ['attach','schedule'])$('#'+id).disabled=disabled;
   $('#save-draft').disabled=!selected||state.readOnly;
   $('#retry-pair').hidden=!['logged_out','disconnected'].includes(state.state);
@@ -61,6 +62,7 @@ function paintProfiles(){
 async function switchProfile(id){
   if(id===profile)return;
   if($('#message-input').value.trim()&&!confirm('Switch WhatsApp profile and discard the text in the composer?')){paintProfiles();return;}
+  clearQuickReplies();
   profile=id;try{localStorage.setItem('relay-profile',id);}catch{}
   streamAbort?.abort();clearTimeout(refreshTimer);selected=null;replyTo=null;editing=null;events=[];$('#message-input').value='';clearReply();clearMedia();
   $('#view-inbox').classList.remove('chat-open');$('#search-results').hidden=true;$('#messages').hidden=false;
@@ -295,10 +297,23 @@ async function refreshMessages(scroll=false){
   if($('#load-more'))$('#load-more').onclick=guarded(async()=>{const old=container.scrollHeight;pageSize=Math.min(500,pageSize+100);await refreshMessages();container.scrollTop=container.scrollHeight-old;});
   if($('#load-older'))$('#load-older').onclick=guarded(async()=>{
     const button=$('#load-older');button.disabled=true;button.textContent='Asking your phone for older messages…';
-    await api('/api/history',{chat});const before=messages.length;
-    // They arrive through WhatsApp's history sync, usually within a few seconds (the phone must be online).
-    for(const wait of [2000,4000,8000]){await new Promise(r=>setTimeout(r,wait));if(selected!==chat)return;const n=(await tool('get_messages',{chat,limit:500})).length;if(n>before){pageSize=Math.min(500,Math.max(pageSize,n));const old=container.scrollHeight;await refreshMessages();container.scrollTop=container.scrollHeight-old;return;}}
-    if($('#load-older')){$('#load-older').disabled=false;$('#load-older').textContent='No older messages arrived. Is your phone online? Try again ↑';}
+    const seen=new Set(messages.map(m=>m.id));
+    const {before}=await api('/api/history',{chat});
+    for(const wait of [2000,4000,8000]){
+      await new Promise(r=>setTimeout(r,wait));
+      if(selected!==chat || !button.isConnected)return;
+      const rows=await tool('get_messages',{chat,limit:500});
+      if(selected!==chat || !button.isConnected)return;
+      if(rows.some(m=>m.id && !seen.has(m.id) && Number.isFinite(m.timestamp) && Number.isFinite(before) && m.timestamp<before)){
+        pageSize=Math.min(500,Math.max(pageSize,rows.length));
+        const old=container.scrollHeight;
+        await refreshMessages();
+        if(selected===chat)container.scrollTop=container.scrollHeight-old;
+        return;
+      }
+    }
+    button.disabled=false;
+    button.textContent='No earlier messages visible yet. Try again ↑';
   });
   if(scroll||nearBottom)container.scrollTop=container.scrollHeight;
 }
@@ -413,6 +428,62 @@ $('#composer').addEventListener('submit',guarded(async e=>{
   try{await tool(editing?'edit_message':'send_message',editing?{chat,id:editing,text}:{chat,text,...(replyTo?{replyTo}:{}),requestId:crypto.randomUUID()});$('#message-input').value='';clearReply();await refreshMessages(true);await refreshChats();toast(state.demo?'Saved in demo chat':'Message submitted');}finally{paintStatus();}
 }));
 $('#message-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('#send').disabled)$('#composer').requestSubmit();}});
+const quickDialog = $('#quick-dialog');
+let quickSession = 0;
+function clearQuickReplies() {
+  ++quickSession;
+  if (quickDialog.open) quickDialog.close();
+  $('#quick-list').replaceChildren();
+  $('#quick-create').reset();
+  $('#quick-status').textContent = '';
+}
+$('#quick-replies').onclick = guarded(async () => {
+  if (!selected || state.readOnly) return;
+  clearQuickReplies();
+  const session = quickSession, input = $('#message-input'), list = $('#quick-list');
+  const current = () => session === quickSession && quickDialog.open;
+  let refreshIndex = 0;
+  const refresh = async () => {
+    const index = ++refreshIndex;
+    const replies = await api('/api/quick-replies');
+    if (!current() || index !== refreshIndex) return;
+    list.replaceChildren(...replies.map(reply => {
+      const option = new Option(reply.title, reply.id);
+      option.dataset.text = reply.text;
+      return option;
+    }));
+    $('#quick-insert').disabled = $('#quick-delete').disabled = !replies.length;
+  };
+  $('#quick-create').onsubmit = async event => {
+    event.preventDefault();
+    const button = $('#quick-create button');
+    button.disabled = true;
+    try {
+      await api('/api/quick-replies', {title:$('#quick-title').value, text:$('#quick-text').value});
+      if (!current()) return;
+      $('#quick-create').reset();
+      await refresh();
+      if (current()) $('#quick-status').textContent = 'Quick reply saved.';
+    } catch (error) { if (current()) $('#quick-status').textContent = error.message; }
+    finally { if (current()) button.disabled = false; }
+  };
+  $('#quick-delete').onclick = guarded(async () => {
+    if (!list.value) return;
+    await api('/api/quick-replies/' + encodeURIComponent(list.value) + '/delete', {});
+    if (current()) await refresh();
+  });
+  $('#quick-insert').onclick = () => {
+    const option = list.selectedOptions[0];
+    if (!option || input.disabled) return;
+    input.setRangeText(option.dataset.text, input.selectionStart, input.selectionEnd, 'end');
+    clearQuickReplies();
+    input.focus();
+  };
+  $('#quick-create button').disabled = false;
+  $('#quick-insert').disabled = $('#quick-delete').disabled = true;
+  quickDialog.showModal();
+  await refresh();
+});
 $('#save-draft').onclick=guarded(async()=>{const text=$('#message-input').value.trim();if(!selected||!text)return toast('Write a message first');await tool('save_draft',{chat:selected,text});toast('Draft saved');});
 $('#schedule').onclick=()=>{if(!selected||!$('#message-input').value.trim())return toast('Write a message first');$('#schedule-preview').textContent=$('#message-input').value;const d=new Date(Date.now()+3600000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('#send-at').value=d.toISOString().slice(0,16);$('#schedule-dialog').showModal();};
 $('#schedule-form').addEventListener('submit',guarded(async e=>{e.preventDefault();await tool('schedule_message',{chat:selected,text:$('#message-input').value.trim(),sendAt:new Date($('#send-at').value).toISOString()});$('#schedule-dialog').close();$('#message-input').value='';toast('Message scheduled');}));
@@ -432,7 +503,7 @@ $('#attach-menu').addEventListener('click',guarded(async e=>{
 }));
 async function sendFrom(dialogId,errorId,run){
   const chat=selected;if(!chat)return;
-  try{await run(chat);$(dialogId).close();await refreshMessages(true);await refreshChats();toast('Sent');}
+  try{await run(chat);$(dialogId).close();await refreshMessages(true);await refreshChats();toast(state.demo?'Saved in demo chat':'Message submitted');}
   catch(e){$(errorId).textContent=e.message;}
 }
 $('#poll-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#poll-dialog','#poll-error',async chat=>{

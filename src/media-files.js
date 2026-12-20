@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MEDIA_LIMIT,INLINE_MEDIA_LIMIT } from './media.js';
+import { downloadQueue } from './media-queue.js';
 
 export class MediaFiles {
   constructor(config){this.dir=resolve(config.dir,'media-cache');mkdirSync(this.dir,{recursive:true,mode:0o700});this.preparing=new Map();this.writes=new Map();}
@@ -18,7 +19,7 @@ export class MediaFiles {
       for(const name of readdirSync(this.dir))if(name.endsWith('.bin.json')){try{const entry=this.get(name.slice(0,-9));if(entry.chat===chat&&entry.messageId===id&&entry.complete)return entry;}catch{}}
       const entry=this.create({chat,messageId:id,complete:false,type:'download'});
       try{
-        const info=await wa.downloadToFile(chat,id,entry.path);
+        const info=await downloadQueue(wa).run(()=>wa.downloadToFile(chat,id,entry.path));
         return this.get(this.save({...entry,...info,complete:true}).fileId);
       }catch(error){this.remove(entry.fileId);throw error;}
     })();this.preparing.set(key,promise);try{return await promise;}finally{this.preparing.delete(key);}

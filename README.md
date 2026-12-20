@@ -1,12 +1,12 @@
 # Relay
 
-**Your WhatsApp, as 62 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
+**Your WhatsApp, as 63 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
 
 [![CI](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js ≥ 22.13](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#auto-start-on-login)
-[![MCP tools](https://img.shields.io/badge/MCP%20tools-62-8A2BE2.svg)](#tool-reference)
+[![MCP tools](https://img.shields.io/badge/MCP%20tools-63-8A2BE2.svg)](#tool-reference)
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
 
@@ -31,7 +31,7 @@
 
 **Why people use it:** free and self-hosted, speaks and transcribes voice notes on your own computer, works with Claude and ChatGPT, several WhatsApp accounts in one place, nothing sent without you asking, and a standby that takes over in seconds if your computer sleeps.
 
-**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the 62 tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
+**[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
 
 ## Quickstart with npx
 
@@ -73,6 +73,8 @@ Add `RELAY_AUTO_UPDATE=true` to Relay’s `.env` and restart once using `relay-w
 
 Relay checks npm in the background for compatible stable releases. It downloads the new version alongside the running copy, waits for active work to finish, and briefly restarts the bridge while keeping your WhatsApp session and data. If the new version fails to start, Relay resumes the previous release. Version pins and manually managed paths keep their usual behavior unless you enable updates. Container deployments still use their image update process. Restart your MCP client to pick up newly added tools.
 
+Most releases are automatic: a changelog entry titled “Baileys X → Y (automatic)” only updates the WhatsApp library after all tests pass and adds no new features. Feature changes are listed under their own changelog entries.
+
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/failover-demo.gif" alt="Terminal recording: a client lists WhatsApp chats; the primary bridge is frozen like a closed laptop lid; the standby takes over 5.3 s later and answers in 5.8 s; a message is sent once with zero duplicates; the primary comes back." width="760"></p>
 <p align="center"><sub>A real run on Cloudflare's free plan with two demo bridges (fake chats), replayed from the recorded terminal output; the waiting part is sped up 2×. The client calls Relay through the same doorway Claude uses.</sub></p>
 
@@ -108,7 +110,7 @@ You don't need the hosted part: a single bridge with Claude Desktop or Claude Co
 
 ## Why Relay
 
-### 62 WhatsApp tools, not just "send a message"
+### 63 WhatsApp tools, not just "send a message"
 Read and search history, follow live events with a durable cursor, download and **analyse attachments up to 500 MB** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
 
 ### Failover in about 4–6 seconds, never sending twice
@@ -316,13 +318,13 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `status` | 🟢 | Connection state, live event cursor, counts and capabilities |
 | `list_profiles` | 🟢 | The WhatsApp profiles linked to this Relay (id, name, connection state, phone); pass one as `profile` to any other tool to use that WhatsApp |
 | `list_chats` | 🟢 | Chats with names, unread counts, previews and exact chat IDs (JIDs) |
-| `list_contacts` | 🟢 | Search contact names and WhatsApp IDs |
-| `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Never sends read receipts |
+| `list_contacts` | 🟢 | Search synced contacts and permitted direct chats by name, phone number, or WhatsApp ID |
+| `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Compact by default with readable delivery status; use `raw: true` for expanded, sanitized metadata. Never sends read receipts |
 | `search_messages` | 🟢 | Text search across one chat or every permitted chat, ignoring case and accents; `context` adds the messages just before and after each hit; `sender` narrows it to one person |
 | `wait_updates` | 🟢 | Live messages, edits, receipts, reactions and presence after a durable cursor |
 | `export_chat` | 🟢 | Export a page of history as JSON or plain text |
 | **Sending and changing messages** | | |
-| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions` and a link preview card under the first link; `requestId` de-duplicates retries |
+| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions` and a link preview card under the first link; `requestId` de-duplicates retries. A submitted send is not a delivery confirmation; check `message_info` with the returned message ID |
 | `choose_option` | 🟡 | Tap a button or pick a list option in a business message (booking, order, delivery); without `option` it lists the choices |
 | `edit_message` | 🔴 | Edit your own text message (WhatsApp time limits apply) |
 | `delete_message` | 🔴 | Delete your own message for everyone |
@@ -333,13 +335,14 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `delete_message_for_me` | 🔴 | Remove a message from your own view only |
 | `message_info` | 🟢 | When a message was sent and who it was delivered to and read by |
 | `create_poll` | 🟡 | Create a poll |
+| `get_poll_results` | 🟢 | Read locally observed option counts. Coverage is partial, or unavailable when Relay has no usable votes. |
 | `send_event` | 🟡 | Send an event invitation (name, start, optional end) |
 | `send_contact` | 🟡 | Send a contact card |
 | `labels` | 🟡 | WhatsApp Business labels: list, create, rename, recolor, delete, and put them on chats or messages (Business accounts only) |
 | `mark_read` | 🟡 | Send read receipts for specific messages, only when you ask |
 | **Media** | | |
 | `list_media` | 🟢 | Find photos, videos, voice notes, stickers and documents in history |
-| `download_media` | 🟢 | Download an attachment up to 500 MB (inline if small, otherwise a file handle) |
+| `download_media` | 🟢 | Download an attachment up to 500 MB as a private, temporary file handle. Use `delivery: "inline"` only for small files when base64 is needed; use `read_media` for a native preview |
 | `read_media` | 🟢 | Inspect an attachment as a native image, audio or document, or as a file handle |
 | `read_media_chunk` | 🟢 | Read a cached attachment in bounded chunks |
 | `media_capabilities` | 🟢 | Check local transcription, PDF, video-frame and vision support |
@@ -361,7 +364,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `add_to_group` | 🟡 | Add people to a group you administer |
 | `list_starred` | 🟢 | Starred messages, in one chat or all chats |
 | `list_links` | 🟢 | Links shared in a chat |
-| `get_group` | 🟢 | Group subject, description, participants and roles |
+| `get_group` | 🟢 | Group subject, description, participants and roles; set `includeJoinRequests: true` to review pending requests as an admin, without changing membership |
 | `update_group` | 🔴 | Change a group's subject or description |
 | `set_presence` | 🟡 | Online/offline, typing or recording indicators |
 | `subscribe_presence` | 🟢 | Receive a chat's typing and presence events through `wait_updates` |
@@ -483,7 +486,7 @@ Before release, the full path (a Claude-style MCP client → Cloudflare doorway 
 | Check | Result |
 | --- | --- |
 | Wrong `x-api-key` | rejected (401) |
-| `initialize`, `tools/list` | 62 tools |
+| `initialize`, `tools/list` | 63 tools |
 | Tool call round trip (`status`, `list_chats`, `send_message`, `search_messages`) | ~0.4–0.8 s each |
 | Same `send_message` `requestId` sent twice | one message |
 | Primary frozen (like a closed laptop lid) | standby took over after **4.0 s** and **5.3 s** in two runs; a request already claimed by the frozen primary was handed over and answered in 5.8 s |

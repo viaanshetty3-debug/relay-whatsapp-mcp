@@ -1,3 +1,4 @@
+import { pollMetadata, observePoll } from './poll-results.js';
 import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
 import { mkdirSync, existsSync, rmSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs';
@@ -5,6 +6,10 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import QRCode from 'qrcode';
 import pino from 'pino';
+// CDN answers that mean a stored media link no longer works. Baileys itself only refreshes on 404 and 410.
+const MEDIA_REFRESH_STATUS=[403,404,410];
+const mediaStatus=error=>error?.output?.statusCode??error?.status??error?.statusCode;
+const expiredAfterRefresh=error=>error&&!MEDIA_REFRESH_STATUS.includes(mediaStatus(error))?error:new Error('This older file still could not be downloaded after WhatsApp sent a new link'+(mediaStatus(error)?' (the server answered '+mediaStatus(error)+')':'')+'. Your phone may no longer have it.');
 import { hasLinkedCredentials } from './session-state.js';
 import { useEncryptedAuthState, sealAuthFolder, readAuthFile } from './vault.js';
 import { mediaInfo, MEDIA_KINDS, MEDIA_LIMIT } from './media.js';
@@ -191,6 +196,8 @@ export class WhatsApp extends EventEmitter {
             if(update.message.editedMessage)this.store.message({...this.store.getMessage(key.remoteJid,key.id),edited:true});
           }
           const current=this.store.getMessage(key.remoteJid,key.id);
+          const ballots = observePoll(current, update.pollUpdates, jid => this.canonical(String(jid || '').replace(/:\d+@/, '@')));
+          if (ballots) current.pollBallots = ballots;
           this.store.message({...current,status:update.status??current.status,deleted:update.messageStubType===1 || current.deleted});
         }
         this.store.event('message.update',key.remoteJid,{id:key.id,status:update.status,deleted:update.messageStubType===1});
@@ -289,7 +296,7 @@ export class WhatsApp extends EventEmitter {
     const forwarded=!!content?.contextInfo?.isForwarded;
     const timestamp=Number(m.messageTimestamp || Math.floor(Date.now()/1000));
     const media=mediaInfo({message:body});
-    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
+    const value={...pollMetadata(kind,content),chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
     const fresh=this.store.message(value);
     const oldChat=this.store.getChat(chat);
     this.store.put('chats',{id:chat,...(!oldChat?.conversationTimestamp || timestamp>=Number(oldChat.conversationTimestamp)?{conversationTimestamp:timestamp,preview:text}:{}),...(!m.key.fromMe&&m.pushName&&!chat.endsWith('@g.us')&&!oldChat?.name?{name:m.pushName}:{})});
@@ -411,14 +418,48 @@ export class WhatsApp extends EventEmitter {
     if(!m)throw new Error('WhatsApp returned no message acknowledgment');
     this.ingest(m,true);return {id:m.key.id,chat,key:m.key,status:'submitted'};
   }
-  async download(chat,id) {
+  // Opens a media download. An older file's stored link may have expired (the CDN answers 403, 404 or 410):
+  // ask the phone for a new link once with updateMediaMessage, keep it, and try again. Needs WhatsApp
+  // connected only for that refresh, so files with a working link still download while offline.
+  async mediaStream(chat,id,raw) {
+    let refreshed=false;
+    const refresh=async message=>{refreshed=true;return this.refreshMediaLink(chat,id,message);};
+    const ctx={logger:pino({level:'silent'}),reuploadRequest:refresh};
+    try{return await this.lib.downloadMediaMessage(raw,'stream',{},ctx);}
+    catch(error){
+      if(refreshed)throw expiredAfterRefresh(error);
+      if(!MEDIA_REFRESH_STATUS.includes(mediaStatus(error)))throw error;
+      const fresh=await refresh(raw);
+      try{return await this.lib.downloadMediaMessage(fresh,'stream',{},{...ctx,reuploadRequest:async()=>{throw expiredAfterRefresh(null);}});}
+      catch(again){throw expiredAfterRefresh(again);}
+    }
+  }
+  // Baileys' updateMediaMessage waits for the phone with no time limit, so Relay sets one.
+  async refreshMediaLink(chat,id,message) {
+    let sock;try{sock=this.connected();}
+    catch{throw new Error('This file\'s download link has expired. Connect WhatsApp so Relay can ask your phone for a new link, then try again.');}
+    const ms=Number(process.env.MEDIA_REFRESH_TIMEOUT_MS)||30000;let timer;
+    try{
+      const updated=await Promise.race([sock.updateMediaMessage(message),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),ms);})]);
+      const fresh=updated?.message?updated:message;
+      this.ingest({...fresh,messageTimestamp:this.raw(chat,id)?.messageTimestamp??fresh.messageTimestamp},false);
+      this.store.event('media.refreshed',chat,{id});
+      return fresh;
+    }catch(error){
+      if(error?.message==='timeout')throw new Error('This file\'s download link has expired, and your phone did not send a new one within '+Math.ceil(ms/1000)+(Math.ceil(ms/1000)===1?' second':' seconds')+'. Make sure the phone is online, then try again.');
+      if(mediaStatus(error)===404)throw new Error('This file\'s download link has expired, and your phone no longer has the file, so WhatsApp cannot make a new link.');
+      throw new Error('This file\'s download link has expired, and WhatsApp could not make a new one: '+(error?.message||error));
+    }finally{clearTimeout(timer);}
+  }
+  async download(chat,id,maxBytes=MEDIA_LIMIT) {
+    const limitError=maxBytes===MEDIA_LIMIT?'Media exceeds the 500 MB attachment limit':'Media exceeds the inline download limit';
     const raw=this.raw(chat,id);if(!raw)throw new Error('Message not found');
     const body=this.lib.normalizeMessageContent(raw.message);
     const media=Object.entries(body || {}).find(([kind,value])=>MEDIA_KINDS[kind] && value?.mediaKey)?.[1];
     if(!media)throw new Error('No downloadable media');
-    if((mediaInfo({message:body})?.sizeBytes || 0)>MEDIA_LIMIT)throw new Error('Media exceeds the 500 MB attachment limit');
-    const stream=await this.lib.downloadMediaMessage(raw,'stream',{}, {logger:pino({level:'silent'}),reuploadRequest:this.connected().updateMediaMessage});
-    const chunks=[];let size=0;for await(const c of stream){size+=c.length;if(size>MEDIA_LIMIT){stream.destroy?.();throw new Error('Media exceeds the 500 MB attachment limit');}chunks.push(c);}
+    if((mediaInfo({message:body})?.sizeBytes || 0)>maxBytes)throw new Error(limitError);
+    const stream=await this.mediaStream(chat,id,raw);
+    const chunks=[];let size=0;for await(const c of stream){size+=c.length;if(size>maxBytes){stream.destroy?.();throw new Error(limitError);}chunks.push(c);}
     return {mimeType:media.mimetype || 'application/octet-stream',filename:media.fileName || id,base64:Buffer.concat(chunks).toString('base64')};
   }
   async downloadToFile(chat,id,destination) {
@@ -426,7 +467,7 @@ export class WhatsApp extends EventEmitter {
     const body=this.lib.normalizeMessageContent(raw.message),media=Object.entries(body||{}).find(([kind,value])=>MEDIA_KINDS[kind]&&value?.mediaKey)?.[1];
     if(!media)throw new Error('No downloadable media');
     if((mediaInfo({message:body})?.sizeBytes||0)>MEDIA_LIMIT)throw new Error('Media exceeds the 500 MB attachment limit');
-    const stream=await this.lib.downloadMediaMessage(raw,'stream',{}, {logger:pino({level:'silent'}),reuploadRequest:this.connected().updateMediaMessage});
+    const stream=await this.mediaStream(chat,id,raw);
     let size=0;const guard=new Transform({transform(chunk,_encoding,callback){size+=chunk.length;callback(size>MEDIA_LIMIT?new Error('Media exceeds the 500 MB attachment limit'):null,chunk);}});
     try{await pipeline(stream,guard,createWriteStream(destination,{flags:'w',mode:0o600}));}
     catch(error){rmSync(destination,{force:true});throw error;}

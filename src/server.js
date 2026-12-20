@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { resolve } from 'node:path';
 import { readFileSync,existsSync } from 'node:fs';
@@ -54,6 +55,32 @@ export function createApp(source,config) {
   const owner=(q,r,next)=>auth(q,r,()=>q.owner?next():r.status(403).json({error:'Owner token required'}));
   app.use('/api',owner,express.json({limit:'24mb'}));
   app.get('/api/state',(q,r)=>{const b=pick(q),s=q.space;r.json({ ...b.wa.status(),qr:b.wa.qr,cursor:b.store.cursor(),profiles:s.profiles.list(),account:{id:s.id,email:accounts.ownerOf(s)?.email,first:s.id==='default',hasPassword:accounts.hasPassword(s)},setup:cloud.setup(s),readOnly:config.readOnly,base:config.base,remote:s.id==='default'?remoteSummary():null,localConfig:{mcpServers:{[serverName(s)]:localEntry(s)}},localApps:!config.production,tools:s.router.definitions.map(t=>({name:t.name,description:t.description,write:t.write})),allowedChats:[...config.allowed]});});
+  app.get('/api/quick-replies', (q,r) => r.json(pick(q).store.kv('quick-replies') || []));
+  app.post('/api/quick-replies', (q,r) => {
+    const bridge = pick(q);
+    bridge.check(null, true);
+    const {title, text} = q.body || {};
+    if (typeof title !== 'string' || !title.trim() || title.length > 80 ||
+        typeof text !== 'string' || !text.trim() || text.length > 4096)
+      return r.status(400).json({error:'Use a name of 1–80 characters and reply text of 1–4096 characters.'});
+    const reply = {id:randomUUID(), title:title.trim(), text};
+    bridge.store.transaction(() => {
+      const replies = bridge.store.kv('quick-replies') || [];
+      if (replies.length >= 50) throw new Error('Each profile can save up to 50 quick replies.');
+      if (replies.some(item => item.title === reply.title)) throw new Error('Choose a different quick reply name.');
+      bridge.store.kv('quick-replies', [...replies, reply]);
+    });
+    r.status(201).json(reply);
+  });
+  app.post('/api/quick-replies/:id/delete', (q,r) => {
+    const bridge = pick(q);
+    bridge.check(null, true);
+    bridge.store.transaction(() => {
+      const replies = bridge.store.kv('quick-replies') || [];
+      bridge.store.kv('quick-replies', replies.filter(item => item.id !== q.params.id));
+    });
+    r.json({ok:true});
+  });
   app.get('/api/profiles',(q,r)=>r.json(q.space.profiles.list()));
   app.post('/api/profiles',(q,r)=>r.status(201).json(q.space.profiles.create(q.body?.name)));
   app.post('/api/profiles/:id/rename',(q,r)=>r.json(q.space.profiles.rename(q.params.id,q.body?.name)));

@@ -1,18 +1,51 @@
 import { spawn } from 'node:child_process';
-import { existsSync,mkdirSync,readFileSync,writeFileSync,openSync,readSync,closeSync,statSync } from 'node:fs';
+import { existsSync,mkdirSync,readFileSync,writeFileSync,openSync,readSync,closeSync,statSync,lstatSync,readlinkSync } from 'node:fs';
 import { resolve,dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimeRoot } from './paths.js';
 import { randomUUID } from 'node:crypto';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
+// Termux (Android) sets PREFIX to its own folder and TERMUX_VERSION in every shell.
+export const isTermux=(env=process.env,platform=process.platform)=>Boolean(env.TERMUX_VERSION)||(platform==='android')||String(env.PREFIX||'').includes('/com.termux/');
+export function mediaPythonPath({env=process.env,platform=process.platform,root=runtimeRoot}={}){
+  return env.MEDIA_PYTHON||resolve(root,'.media-venv',platform==='win32'?'Scripts/python.exe':'bin/python');
+}
+// How to install the engine on this kind of computer. Termux has no .command launcher.
+export function mediaSetupHint({env=process.env,platform=process.platform}={}){
+  if(isTermux(env,platform))return 'In Termux, run: pkg install python, then in the Relay folder: python3 scripts/setup-media-analysis.py';
+  if(platform==='darwin')return 'Double-click Enable Media Analysis.command in the Relay folder';
+  return 'In the Relay folder, run: '+(platform==='win32'?'py -3':'python3')+' scripts/setup-media-analysis.py';
+}
+// Says exactly why the engine's Python can't be used, without starting it.
+// MEDIA_PYTHON may be a bare command such as python3: look it up on PATH the way spawn would.
+function onPath(command,env=process.env){
+  const exts=process.platform==='win32'?(env.PATHEXT||'.EXE').split(';'):[''];
+  for(const dir of String(env.PATH||'').split(process.platform==='win32'?';':':'))for(const ext of exts){const file=resolve(dir||'.',command+ext);if(existsSync(file))return file;}
+  return null;
+}
+export function mediaPythonStatus(python){
+  if(!/[\\/]/.test(python)){const found=onPath(python);return found?{ok:true,python}:{ok:false,python,reason:'not-installed',detail:'MEDIA_PYTHON is set to '+python+', which is not on PATH.'};}
+  let link=null;try{link=lstatSync(python);}catch{}
+  if(link&&existsSync(python))return {ok:true,python};
+  const venv=resolve(python,'..','..');
+  if(link?.isSymbolicLink())return {ok:false,python,reason:'broken-python-link',detail:'The engine\'s Python points to '+readlinkSync(python)+', which no longer exists (often after the system Python was upgraded). Run the media setup again to rebuild it.'};
+  if(existsSync(venv))return {ok:false,python,reason:'missing-python',detail:'The folder '+venv+' exists but has no Python in it, so media setup did not finish. Run the media setup again.'};
+  return {ok:false,python,reason:'not-installed',detail:'The optional local media engine is not installed.'};
+}
+
 export class MediaAnalysis {
-  constructor(config){this.dir=resolve(config.dir,'media-analysis');mkdirSync(this.dir,{recursive:true,mode:0o700});this.jobs=new Map();this.queue=Promise.resolve();this.python=process.env.MEDIA_PYTHON||resolve(runtimeRoot,'.media-venv/bin/python');}
+  constructor(config){this.dir=resolve(config.dir,'media-analysis');mkdirSync(this.dir,{recursive:true,mode:0o700});this.jobs=new Map();this.queue=Promise.resolve();this.python=mediaPythonPath();}
+  engine(){const status=mediaPythonStatus(this.python);return status.ok?status:{...status,setup:mediaSetupHint()};}
   async capabilities(){
-    if(!existsSync(this.python))return {ready:false,setup:'Double-click Enable Media Analysis.command',maxAttachmentBytes:500*1024*1024};
-    return this.run(['capabilities'],null,30000);
+    const engine=this.engine();
+    if(!engine.ok)return {ready:false,reason:engine.reason,detail:engine.detail,python:engine.python,setup:engine.setup,maxAttachmentBytes:500*1024*1024};
+    try{return await this.run(['capabilities'],null,30000);}
+    catch(error){return {ready:false,reason:'python-failed',detail:'The engine\'s Python started but could not report its tools: '+String(error.message).slice(-500),python:this.python,setup:mediaSetupHint(),maxAttachmentBytes:500*1024*1024};}
   }
   run(args,job,timeout=0){return new Promise((accept,reject)=>{
+    // Say why Python is missing instead of surfacing a bare spawn ENOENT.
+    const engine=this.engine();if(!engine.ok)return reject(new Error('Local media analysis is not ready: '+engine.detail+' '+engine.setup+'.'));
     const child=spawn(this.python,[resolve(root,'scripts/media-worker.py'),...args],{cwd:root,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});
     if(job)job.child=child;let output='',error='';
     const timer=timeout?setTimeout(()=>child.kill('SIGTERM'),timeout):null;

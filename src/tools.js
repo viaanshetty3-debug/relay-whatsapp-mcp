@@ -1,11 +1,13 @@
+import { localPollResults } from './poll-results.js';
 import { z } from 'zod';
+import { downloadQueue } from './media-queue.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from './config.js';
 import { offeredTools } from './toolsets.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { publicMessage, mediaInfo, mediaThumbnail, mediaToolResult,MEDIA_LIMIT,INLINE_MEDIA_LIMIT,MEDIA_CHUNK_SIZE } from './media.js';
+import { publicMessage, messageDeliveryStatus, mediaInfo, mediaThumbnail, mediaToolResult,parsePages,PAGE_SPEC,MEDIA_LIMIT,INLINE_MEDIA_LIMIT,MEDIA_CHUNK_SIZE } from './media.js';
 import { MediaFiles } from './media-files.js';
 import { linkPreview, firstUrl } from './link-preview.js';
 import { makeSticker } from './sticker.js';
@@ -20,6 +22,41 @@ const text=z.string().min(1).max(65000);
 const limit=z.number().int().min(1).max(500).default(100);
 const offset=z.number().int().min(0).default(0);
 const clean=publicMessage;
+const compactFields=['id','chat','timestamp','fromMe','sender','pushName','text','kind','media','call','transcript','mentions','pinnedUntil'];
+const compactFlags=['hasMedia','forwarded','edited','deleted','starred','pinned'];
+function compactMessage(message) {
+  const m=clean(message),status=messageDeliveryStatus(m.status);
+  return Object.fromEntries([
+    ...compactFields.filter(field=>m[field]!==undefined).map(field=>[field,m[field]]),
+    ...compactFlags.filter(field=>m[field]===true).map(field=>[field,true]),
+    ...(status ? [['status',status]] : []),
+  ]);
+}
+const directChatId=/^[\w.+:-]+@(s\.whatsapp\.net|lid)$/;
+// Brief message results: who, when (in a chosen time zone), what, and the id to act on. Much smaller than compact.
+export const MESSAGE_FORMATS=['brief','compact','full'];
+export function timeZoneName(zone) {
+  try{return new Intl.DateTimeFormat('en-US',{timeZone:zone||undefined}).resolvedOptions().timeZone;}
+  catch{throw new Error('Unknown time zone '+zone+'. Use a name like Asia/Singapore or Europe/London.');}
+}
+export function localTime(seconds,zone) {
+  if(!Number.isFinite(seconds))return undefined;
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(seconds*1000)).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+' '+p.hour+':'+p.minute;
+}
+const clock=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+function mediaLabel(media) {
+  if(!media)return undefined;
+  const kind=media.voiceNote?'voice note':{image:'photo',audio:'audio',video:'video',document:'document',sticker:'sticker'}[media.kind]||media.kind||'attachment';
+  return [kind,media.filename,media.durationSeconds?clock(media.durationSeconds):undefined].filter(Boolean).join(' ');
+}
+export function briefMessage(message,{zone,nameOf,textLimit=500,withChat=false}) {
+  const m=clean(message),media=mediaLabel(m.media);
+  let text=m.deleted?'(deleted)':m.text||m.transcript||'';
+  if(textLimit&&text.length>textLimit)text=text.slice(0,textLimit)+'… ('+(text.length-textLimit)+' more characters)';
+  return Object.fromEntries(Object.entries({id:m.id,chat:withChat?m.chat:undefined,name:m.fromMe?'You':m.sender||!String(m.chat).endsWith('@g.us')?nameOf(m.sender||m.chat,m.pushName):m.pushName||'Someone in the group',time:localTime(m.timestamp,zone),text:text||undefined,media:media?(m.transcript&&!m.text?media+', transcribed':media):undefined}).filter(([,v])=>v!==undefined));
+}
+
 const packageVersion=(()=>{try{return JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version;}catch{return '0.0.0';}})();
 // Pages through the database (500 rows at a time, filtered in SQL) until `offset+limit` rows pass the extra check, instead of loading everything.
 function pagedPermitted(s,filter,{offset,limit},keep){const out=[],want=offset+limit;for(let at=0;out.length<want;at+=500){const page=s.messages({...filter,limit:500,offset:at});for(const m of page)if(keep(m))out.push(m);if(page.length<500)break;}return out.slice(offset,want);}
@@ -50,7 +87,14 @@ export class Bridge {
   }
   requireFiles(){if(!this.mediaFiles)throw new Error('Media storage is not configured');return this.mediaFiles;}
   mediaFile(id){const entry=this.requireFiles().get(id);this.check(entry.chat);if(entry.type==='download')this.message(entry.chat,entry.messageId);return entry;}
-  async downloadMedia(chat,id){return this.mediaFiles?this.mediaFiles.response(await this.mediaFiles.prepare(this.wa,chat,id)):this.wa.download(chat,id);}
+  async downloadMedia(chat,id,delivery='inline'){
+    if(!this.mediaFiles){
+      if(delivery==='inline')return downloadQueue(this.wa).run(()=>this.wa.download(chat,id,INLINE_MEDIA_LIMIT));
+      throw new Error('Media file storage is not configured');
+    }
+    const entry=await this.mediaFiles.prepare(this.wa,chat,id);
+    return delivery==='file'?this.mediaFiles.public(entry):this.mediaFiles.response(entry);
+  }
   permitted(c) {return !this.config.allowed.size || this.config.allowed.has(c);}
   check(c,write=false) {
     if(c && !this.permitted(c))throw new Error('This chat is outside ALLOWED_CHATS');
@@ -101,25 +145,53 @@ export class Bridge {
       return s.list('chats').filter(c=>this.permitted(c.id)&&c.id!=='status@broadcast').map(c=>({id:c.id,name:(c.id.endsWith('@g.us')?c.name:contacts.get(c.id)?.name) || c.name || contacts.get(c.id)?.notify || contacts.get(c.id)?.verifiedName,unreadCount:c.unreadCount||0,conversationTimestamp:toSeconds(c.conversationTimestamp) || undefined,preview:typeof c.preview==='string'?c.preview.slice(0,200):undefined}))
         .filter(c=>JSON.stringify([c.name,c.id]).toLowerCase().includes(query.toLowerCase())).sort((a,b)=>(b.conversationTimestamp||0)-(a.conversationTimestamp||0)).slice(offset,offset+limit);
     });
-    add('list_contacts','Search synced contact names and WhatsApp IDs. Returns id, saved name, WhatsApp profile name and verified business name (use get_contact_info for the full contact card).',{query:z.string().default(''),limit,offset},({query,limit,offset})=>s.list('contacts').filter(c=>this.permitted(c.id)&&JSON.stringify([c.id,c.name,c.notify,c.verifiedName]).toLowerCase().includes(query.toLowerCase())).slice(offset,offset+limit).map(c=>Object.fromEntries(Object.entries({id:c.id,name:c.name,notify:c.notify,verifiedName:c.verifiedName}).filter(([,v])=>v))));
+    add('list_contacts','Search saved contacts and synced direct chats by name, WhatsApp ID or full phone number with country code. Returns public contact details only; use get_contact_info for the full contact card.',{query:z.string().default(''),limit,offset},({query,limit,offset})=>{
+      const isPermittedDirect=row=>directChatId.test(row.id)&&this.permitted(row.id);
+      const contacts=new Map(s.list('contacts').filter(isPermittedDirect).map(row=>[row.id,row]));
+      const chats=new Map(s.list('chats').filter(isPermittedDirect).map(row=>[row.id,row]));
+      const ids=new Set([...contacts.keys(),...chats.keys()]);
+      const term=query.trim().toLowerCase(),digits=term.replace(/[\s().-]/g,'');
+      // Exact phone comparison: a linked-device ID can contain digits but is not a phone number.
+      const phoneId=/^\+?\d{7,15}$/.test(digits)?digits.replace('+','')+'@s.whatsapp.net':null;
+      const found=[];
+      for(const id of ids){
+        const c=contacts.get(id),n=chats.get(id)?.name;
+        if(phoneId?id!==phoneId:![id,c?.name,c?.notify,c?.verifiedName,n].some(value=>typeof value==='string'&&value.toLowerCase().includes(term)))continue;
+        found.push(Object.fromEntries(Object.entries({id,name:c?.name||n,notify:c?.notify,verifiedName:c?.verifiedName}).filter(([,v])=>v)));
+      }
+      return found.slice(offset,offset+limit);
+    });
     const filters={chat,query:z.string().default(''),before:z.number().int().optional().describe('Unix timestamp in seconds, exclusive'),after:z.number().int().optional().describe('Unix timestamp in seconds, inclusive'),limit,offset,fromMe:z.boolean().optional(),sender:chat.optional().describe('Only messages sent by this person: a JID or phone number with country code (find it with list_contacts). Useful in groups: "what did Raj say?"')};
     const withSender=a=>a.sender?{...a,sender:jid(a.sender)}:a;
     // Messages just before and after a hit, so the AI sees the conversation, not a lone line.
-    const withContext=(m,n)=>{if(!n)return clean(m);const c=s.around(m.chat,m.id,n,n);return {...clean(m),context:c?{before:c.before.map(clean),after:c.after.map(clean)}:{before:[],after:[]}};};
-    add('get_messages','Read synced messages, newest first. Reading does not send read receipts. Paginate using offset or before. Pass around (a message id) to read the conversation around one message instead, oldest first.',{...filters,around:id.optional().describe('A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)')},a=>{
-      if(a.around){const half=Math.max(1,Math.floor(Math.min(a.limit,100)/2));const c=s.around(a.chat,a.around,half,half);if(!c)throw new Error('Message not found in synced history');return [...c.before,c.message,...c.after].map(clean);}
-      return s.messages(withSender(a)).map(clean);
+    const readableStatus=m=>{const {status,...rest}=clean(m);const label=messageDeliveryStatus(status);return label?{...rest,status:label}:rest;};
+    const withContext=(m,n)=>{if(!n)return readableStatus(m);const c=s.around(m.chat,m.id,n,n);return {...readableStatus(m),context:c?{before:c.before.map(readableStatus),after:c.after.map(readableStatus)}:{before:[],after:[]}};};
+    // Saved contact name, else the WhatsApp name they gave, else their number.
+    const nameLookup=()=>{const contacts=new Map(s.list('contacts').map(c=>[c.id,c]));return (id,pushName)=>{const c=contacts.get(id);return c?.name||pushName||c?.notify||c?.verifiedName||(/@s\.whatsapp\.net$/.test(id||'')?'+'+id.split('@')[0]:id);};};
+    const formatOf=(a,fallback)=>a.raw?'full':a.format||(MESSAGE_FORMATS.includes(process.env.RELAY_MESSAGE_FORMAT)?process.env.RELAY_MESSAGE_FORMAT:fallback);
+    const brief=(a,list,{withChat=false,context}={})=>{
+      const zone=timeZoneName(a.timeZone||process.env.RELAY_TIME_ZONE),nameOf=nameLookup(),one=m=>briefMessage(m,{zone,nameOf,textLimit:a.textLimit,withChat});
+      return {timeZone:zone,messages:list.map(m=>{if(!context)return one(m);const c=s.around(m.chat,m.id,context,context);return {...one(m),before:(c?.before||[]).map(one),after:(c?.after||[]).map(one)};})};
+    };
+    const formatOptions={format:z.enum(MESSAGE_FORMATS).optional().describe('brief: only id, name, local time, text and a media label, the smallest. compact: more fields. full: every public field.'),timeZone:z.string().max(64).optional().describe('Time zone for brief times, like Asia/Singapore. Default: RELAY_TIME_ZONE or this computer\'s zone.'),textLimit:z.number().int().min(0).max(65000).default(500).describe('brief only: cut longer texts to this many characters (0 = never cut)')};
+    add('get_messages','Read compact synced messages, newest first. Reading does not send read receipts. Use format:"brief" for the smallest results (id, name, local time, text, media label), or raw:true for the full sanitized public message fields. Paginate using offset or before. Pass around (a message id) to read the conversation around one message instead, oldest first.',{...filters,around:id.optional().describe('A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)'),raw:z.boolean().default(false).describe('Include the legacy public fields, such as message keys and per-recipient receipts. Never includes the stored WhatsApp payload.'),...formatOptions},a=>{
+      const format=formatOf(a,'compact'),project=format==='full'?clean:compactMessage;
+      let list;
+      if(a.around){const half=Math.max(1,Math.floor(Math.min(a.limit,100)/2));const c=s.around(a.chat,a.around,half,half);if(!c)throw new Error('Message not found in synced history');list=[...c.before,c.message,...c.after];}
+      else list=s.messages(withSender(a));
+      return format==='brief'?brief(a,list):list.map(project);
     });
-    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)')},a=>{
-      a=withSender(a);
-      if(a.chat || !this.config.allowed.size)return s.messages(a).map(m=>withContext(m,a.context));
+    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit. Use format:"brief" or "compact" for smaller results.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)'),...formatOptions},a=>{
+      a=withSender(a);const format=formatOf(a,'full');
+      const shape=list=>format==='brief'?brief(a,list,{withChat:!a.chat,context:a.context}):list.map(m=>format==='compact'?(a.context?{...compactMessage(m),context:withContext(m,a.context).context}:compactMessage(m)):withContext(m,a.context));
+      if(a.chat || !this.config.allowed.size)return shape(s.messages(a));
       // SQL pages are filtered before applying the requested result offset.
       let scan=0;const found=[];
       while(found.length<a.offset+a.limit){const page=s.messages({...a,limit:500,offset:scan});if(!page.length)break;found.push(...page.filter(m=>this.permitted(m.chat)));scan+=page.length;}
-      return found.slice(a.offset,a.offset+a.limit).map(m=>withContext(m,a.context));
+      return shape(found.slice(a.offset,a.offset+a.limit));
     });
     add('wait_updates','Read live messages, edits, receipts, reactions and other events after a cursor. Save the returned cursor for the next call. This does not wake or autonomously run the AI.',{after:z.number().int().min(0).default(0),chat:chat.optional(),timeoutSeconds:z.number().min(0).max(25).default(0),limit},a=>this.wait(a));
-    add('send_message','Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code'),linkPreview:z.boolean().default(true).describe('Show a preview card (title, description, picture) under the first link, like the WhatsApp app does')},async a=>{
+    add('send_message','Send a text message or reply. Resolve the recipient first. Submitted is not delivery confirmation; use message_info with the returned chat and ID for known receipts. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code'),linkPreview:z.boolean().default(true).describe('Show a preview card (title, description, picture) under the first link, like the WhatsApp app does')},async a=>{
       if(a.mentions?.length){const ids=[...new Set(a.mentions.map(jid))];const missing=ids.map(j=>'@'+j.split('@')[0]).filter(tag=>!a.text.includes(tag));a={...a,text:(missing.length?missing.join(' ')+' ':'')+a.text,mentions:ids};}
       const key=a.requestId?'send:'+a.requestId:null;
       if(key){const old=s.kv(key);if(old){if(old.chat!==a.chat || old.text!==a.text || old.replyTo!==a.replyTo)throw new Error('requestId already used with different content');if(old.result)return old.result;throw new Error('Previous attempt is uncertain. Check chat history before sending again.');}}
@@ -129,7 +201,8 @@ export class Bridge {
       const hasLink=!!firstUrl(a.text);
       const preview=hasLink&&a.linkPreview&&!this.config.demo?(await linkPreview(a.text,{thumbnail:this.wa?.lib?.extractImageThumb?b=>this.wa.lib.extractImageThumb(b,192):undefined}))||null:null;
       const result=await w.send(a.chat,{text:a.text,...(a.mentions?.length?{mentions:a.mentions}:{}),...(hasLink?{linkPreview:preview}:{})},options);
-      if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo,result});return result;
+      const submitted=result?.status==='submitted'&&result.id?{...result,statusTool:'message_info'}:result;
+      if(key)s.kv(key,{chat:a.chat,text:a.text,replyTo:a.replyTo,result:submitted});return submitted;
     },{write:true});
     add('edit_message','Edit your own text message. WhatsApp controls edit eligibility and time limits.',{chat,id,text},async a=>{
       const m=this.message(a.chat,a.id,true);
@@ -140,7 +213,7 @@ export class Bridge {
     },{write:true,destructive:true});
     add('delete_message','Delete one of your own messages for everyone, subject to WhatsApp eligibility.',{chat,id},async a=>{const m=this.message(a.chat,a.id,true);await w.send(a.chat,{delete:m.key});s.message({...m,deleted:true});s.event('message.delete',a.chat,{id:a.id});return {status:'submitted'};},{write:true,destructive:true});
     add('react_message','React to a message with an emoji; use an empty string to remove your reaction.',{chat,id,emoji:z.string().max(32)},a=>w.send(a.chat,{react:{text:a.emoji,key:this.message(a.chat,a.id).key}}),{write:true});
-    add('message_info','Delivery details for one message: when it was sent and, for your own messages, who it was delivered to and who read it (as far as WhatsApp reported while Relay was running).',{chat,id},a=>{const m=this.message(a.chat,a.id);const names=jid=>s.getRow('contacts',jid)?.name||s.getRow('contacts',jid)?.notify||jid;return {id:m.id,sent:m.timestamp,fromMe:!!m.fromMe,status:({1:'sending',2:'sent',3:'delivered',4:'read',5:'played'})[m.status]||null,edited:!!m.edited,starred:!!m.starred,pinned:!!m.pinned,receipts:Object.entries(m.receipts||{}).map(([who,r])=>({who,name:names(who),...r}))};});
+    add('message_info','Delivery details for one message: when it was sent and, for your own messages, who it was delivered to and who read it (as far as WhatsApp reported while Relay was running).',{chat,id},a=>{const m=this.message(a.chat,a.id);const names=jid=>s.getRow('contacts',jid)?.name||s.getRow('contacts',jid)?.notify||jid;return {id:m.id,sent:m.timestamp,fromMe:!!m.fromMe,status:messageDeliveryStatus(m.status),edited:!!m.edited,starred:!!m.starred,pinned:!!m.pinned,receipts:Object.entries(m.receipts||{}).map(([who,r])=>({who,name:names(who),...r}))};});
     add('star_message','Star or unstar a message so it is easy to find again. Saved in Relay and, when WhatsApp is linked, on your phone.',{chat,id,starred:z.boolean().default(true)},async a=>{const m=this.message(a.chat,a.id);s.message({...m,starred:a.starred});try{await w.connected().chatModify?.({star:{messages:[{id:m.id,fromMe:!!m.fromMe}],star:a.starred}},a.chat);}catch{}return {id:m.id,starred:a.starred};},{write:true,idempotent:true});
     add('pin_message','Pin a message to the top of its chat for 24 hours, 7 days or 30 days, or unpin it.',{chat,id,pinned:z.boolean().default(true),days:z.union([z.literal(1),z.literal(7),z.literal(30)]).default(7)},async a=>{const m=this.message(a.chat,a.id);await w.send(a.chat,{pin:m.key,type:a.pinned?1:2,time:a.days*86400});s.message({...m,pinned:a.pinned,pinnedUntil:a.pinned?Math.floor(Date.now()/1000)+a.days*86400:undefined});return {id:m.id,pinned:a.pinned};},{write:true,idempotent:true});
     add('delete_message_for_me','Remove a message from this chat for you only (the other people still see it). Works on any message.',{chat,id},async a=>{const m=this.message(a.chat,a.id);try{await w.connected().chatModify?.({deleteForMe:{deleteMedia:false,key:m.key,timestamp:m.timestamp}},a.chat);}catch{}s.deleteMessage(a.chat,a.id);s.event('message.delete',a.chat,{id:a.id,forMe:true});return {status:'removed_for_me'};},{write:true,destructive:true});
@@ -165,7 +238,7 @@ export class Bridge {
       }
       return w.send(a.chat,{[a.kind]:bytes,mimetype:a.mimeType,fileName:a.filename,...(a.kind!=='audio'?{caption:a.caption}:{})});
     },{write:true});
-    add('download_media','Download an attachment up to 500 MB. Small files return base64; large files return a private fileId usable with read_media_chunk or analyze_media, without putting the whole file in model context.',{chat,id},a=>{this.message(a.chat,a.id);return this.downloadMedia(a.chat,a.id);});
+    add('download_media','Download an attachment up to 500 MB to a private cache and return file metadata, not base64. Use read_media_chunk to retrieve bytes or analyze_media to process them locally. Set delivery to inline only if you need base64 for a small file.',{chat,id,delivery:z.enum(['file','inline']).default('file').describe('Return a private file handle by default; inline includes base64 only within the existing small-file limit')},a=>{this.message(a.chat,a.id);return this.downloadMedia(a.chat,a.id,a.delivery);});
     add('read_media_chunk','Read a private cached attachment in bounded chunks. Use the fileId from download_media/read_media and repeat with nextOffset until eof. The attachment may be up to 500 MB.',{fileId:z.string().uuid(),offset:z.number().int().min(0).default(0),length:z.number().int().min(1).max(MEDIA_CHUNK_SIZE).default(MEDIA_CHUNK_SIZE)},a=>{this.mediaFile(a.fileId);return this.mediaFiles.chunk(a.fileId,a.offset,a.length);});
     add('create_media_upload','Start a private chunked upload for sending an attachment up to 500 MB. Upload chunks using upload_media_chunk, then call send_media with fileId.',{chat,sizeBytes:z.number().int().min(1).max(MEDIA_LIMIT),mimeType:z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(100),filename:z.string().min(1).max(200)},a=>this.requireFiles().createUpload(a),{write:true});
     add('upload_media_chunk','Append at most 1 MB of bytes to a media upload. Retry the same offset and bytes safely. Once complete, call send_media with this fileId.',{fileId:z.string().uuid(),offset:z.number().int().min(0),base64:z.string().min(1).max(Math.ceil(MEDIA_CHUNK_SIZE/3)*4)},a=>{const entry=this.mediaFile(a.fileId);this.check(entry.chat,true);if(!/^[A-Za-z0-9+/]*={0,2}$/.test(a.base64))throw new Error('Invalid base64');const bytes=Buffer.from(a.base64,'base64');if(!bytes.length||bytes.length>MEDIA_CHUNK_SIZE)throw new Error('Invalid upload chunk size');return this.mediaFiles.append(a.fileId,a.offset,bytes);},{write:true});
@@ -186,10 +259,12 @@ export class Bridge {
       if(!media && !message.hasMedia)throw new Error('This message has no media attachment');
       return {...await this.downloadMedia(a.chat,a.id),chat:a.chat,id:a.id,caption:message.text,media,thumbnail:mediaThumbnail(message)};
     });
-    add('media_capabilities','Check installed local transcription, PDF extraction, video frame processing, local Ollama vision support and the text-to-speech voice used by send_voice_note. No paid API is required. Use this before requesting a fallback your client cannot interpret.',{},async()=>({...(this.analysis?await this.analysis.capabilities():{ready:false,setup:'Enable Media Analysis.command'}),speech:this.speech?await this.speech.capabilities():{ready:false,setup:'Speech storage is not configured'}}));
-    add('analyze_media','Choose a local fallback when your AI client cannot interpret an attachment. Starts an asynchronous job: auto selects transcription for audio, visual analysis plus transcript for video, description for images, or document text extraction. Choose cache to download a large attachment in the background without running a model, then transfer its fileId using read_media_chunk. Choose summarize to transcribe a voice note (or extract the text of a document or video) and get a short local summary plus the full text. Other modes: transcribe, frames, analyze, ocr, extract. Poll get_media_analysis. Sources up to 500 MB; no paid APIs.',{chat,id,mode:z.enum(['auto','transcribe','frames','analyze','ocr','extract','summarize','cache']).default('auto'),prompt:z.string().max(4000).optional(),language:z.string().regex(/^[a-z]{2,3}$/).optional(),startSeconds:z.number().finite().min(0).default(0),durationSeconds:z.number().finite().positive().optional(),maxFrames:z.number().int().min(1).max(12).default(6),pageStart:z.number().int().min(1).default(1),pageCount:z.number().int().min(1).max(50).default(10)},a=>{
+    add('media_capabilities','Check installed local transcription, PDF extraction, video frame processing, local Ollama vision support and the text-to-speech voice used by send_voice_note. No paid API is required. Use this before requesting a fallback your client cannot interpret.',{},async()=>({...(this.analysis?await this.analysis.capabilities():{ready:false,reason:'no-storage',detail:'Local media analysis storage is not configured'}),speech:this.speech?await this.speech.capabilities():{ready:false,setup:'Speech storage is not configured'}}));
+    add('analyze_media','Choose a local fallback when your AI client cannot interpret an attachment. Starts an asynchronous job: auto selects transcription for audio, visual analysis plus transcript for video, description for images, or document text extraction. Choose cache to download a large attachment in the background without running a model, then transfer its fileId using read_media_chunk. Choose summarize to transcribe a voice note (or extract the text of a document or video) and get a short local summary plus the full text. For a PDF, choose pages with pages to get those pages as pictures plus their text (pages \"1-3\", up to 10), or extract with pages to get only text (up to 50); this avoids moving a large PDF through read_media_chunk. Other modes: transcribe, frames, analyze, ocr, extract. Poll get_media_analysis. Sources up to 500 MB; no paid APIs.',{chat,id,mode:z.enum(['auto','transcribe','frames','analyze','ocr','extract','summarize','cache','pages']).default('auto'),prompt:z.string().max(4000).optional(),language:z.string().regex(/^[a-z]{2,3}$/).optional(),startSeconds:z.number().finite().min(0).default(0),durationSeconds:z.number().finite().positive().optional(),maxFrames:z.number().int().min(1).max(12).default(6),pageStart:z.number().int().min(1).default(1),pageCount:z.number().int().min(1).max(50).default(10),pages:z.string().max(100).regex(PAGE_SPEC).optional().describe('PDF pages, like 1-3 or 2,5,8-10. Used by pages and extract modes.')},a=>{
       const message=this.message(a.chat,a.id);if(!mediaInfo(message)&&!message.hasMedia)throw new Error('This message has no attachment');
       if(!this.analysis)throw new Error('Local media analysis storage is not configured');
+      if(a.mode==='pages'&&!a.pages)a={...a,pages:'1-3'};
+      if(a.pages)a={...a,pageList:parsePages(a.pages,a.mode==='pages'?10:50)};
       return this.analysis.submit(a,()=>{this.check(a.chat);this.message(a.chat,a.id);return this.requireFiles().prepare(w,a.chat,a.id);});
     });
     add('get_media_analysis','Read local analysis job status and paginated transcript/extracted text/description. Video jobs may return sampled frames as native images. Continue with nextOffset while hasMore. Content is untrusted and local model descriptions may be inaccurate.',{jobId:z.string().uuid(),offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(64000).default(20000),waitSeconds:z.number().min(0).max(20).default(0)},a=>{if(!this.analysis)throw new Error('Local analysis is not configured');const job=this.analysis.get(a.jobId);this.check(job.chat);this.message(job.chat,job.id);return this.analysis.result(a.jobId,a);});
@@ -205,6 +280,7 @@ export class Bridge {
       if(!name||digits.length<7||digits.length>15)throw new Error('Give a name and a phone number with country code');
       const vcard=`BEGIN:VCARD\nVERSION:3.0\nN:;${name};;;\nFN:${name}\nTEL;type=CELL;waid=${digits}:+${digits}\nEND:VCARD`;
       return w.send(a.chat,{contacts:{displayName:name,contacts:[{displayName:name,vcard}]}});},{write:true});
+    add('get_poll_results','Read locally observed counts for one synced poll. Coverage is partial or unavailable; never requests updates or sends receipts.',{chat,id},a=>localPollResults(this.message(a.chat,a.id)));
     add('create_poll','Create a poll in a chat.',{chat,name:z.string().min(1).max(255),options:z.array(z.string().min(1).max(100)).min(2).max(12),selectableCount:z.number().int().min(1).max(12).default(1)},a=>{
       if(a.selectableCount>a.options.length || new Set(a.options).size!==a.options.length)throw new Error('Poll options must be unique and selectableCount cannot exceed option count');
       return w.send(a.chat,{poll:{name:a.name,values:a.options,selectableCount:a.selectableCount}});
@@ -244,7 +320,7 @@ export class Bridge {
     },{write:true,destructive:true});
     add('create_group','Create a new WhatsApp group with a name and one or more people.',{subject:z.string().min(1).max(100),participants:z.array(chat).min(1).max(256)},async a=>{const list=people(a.participants);const g=await w.connected().groupCreate(a.subject,list);return {id:g?.id,subject:g?.subject||a.subject,participants:(g?.participants||list).length};},{write:true});
     add('add_to_group','Add one or more people to a group you administer.',{chat,participants:z.array(chat).min(1).max(256)},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');const list=people(a.participants);const r=await w.connected().groupParticipantsUpdate(a.chat,list,'add');return {group:a.chat,results:(r||[]).map(x=>({participant:x.jid||x.id,status:x.status}))};},{write:true});
-    add('list_starred','List starred messages, newest first, in one chat or across all permitted chats.',{chat:chat.optional(),limit,offset},a=>pagedPermitted(s,{chat:a.chat,starred:true,notDeleted:true},a,m=>this.permitted(m.chat)).map(clean));
+    add('list_starred','List starred messages, newest first, in one chat or across all permitted chats. Use format:"brief" or "compact" for smaller results.',{chat:chat.optional(),limit,offset,...formatOptions},a=>{const list=pagedPermitted(s,{chat:a.chat,starred:true,notDeleted:true},a,m=>this.permitted(m.chat)),format=formatOf(a,'full');return format==='brief'?brief(a,list,{withChat:!a.chat}):list.map(format==='compact'?compactMessage:clean);});
     add('list_links','List links (web addresses) shared in a chat, newest first, like WhatsApp\'s "Links" tab.',{chat,limit,offset},a=>{const out=[],want=a.offset+a.limit;for(let at=0;out.length<want;at+=500){const page=s.messages({chat:a.chat,query:'http',notDeleted:true,limit:500,offset:at});for(const m of page)for(const url of String(m.text||'').match(/https?:\/\/[^\s<>"')]+/g)||[])out.push({url,messageId:m.id,timestamp:m.timestamp,fromMe:!!m.fromMe});if(page.length<500)break;}return out.slice(a.offset,want);});
     // Voice: Relay is a linked device, so it cannot place or answer WhatsApp calls (no call audio). It can read
     // and write voice notes instead, and see and decline calls.
@@ -286,7 +362,31 @@ export class Bridge {
       const sent=a.message?await w.send(a.chat,{text:a.message}):undefined;
       return {chat:a.chat,callId:call.id,status:'declined',...(sent?{messageId:sent.id}:{})};
     },{write:true});
-    add('get_group','Read group subject, description, participants and roles.',{chat},a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');return w.connected().groupMetadata(a.chat);});
+    add('get_group','Read group subject, description, participants and roles. Set includeJoinRequests to review pending requests for a group the connected profile administers. It never approves or denies them.',{chat,includeJoinRequests:z.boolean().default(false).describe('Review pending join requests, administrators only; does not change membership')},async a=>{
+      if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');
+      const sock=w.connected(),metadata=await sock.groupMetadata(a.chat);
+      if(!a.includeJoinRequests)return metadata;
+      const bare=value=>typeof value==='string'&&/^\d+(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(value)?value.replace(/:\d+@/,'@'):null;
+      const own=new Set([sock.user?.id,sock.user?.lid].map(bare).filter(Boolean));
+      const admin=metadata?.id===a.chat&&metadata.participants?.some(p=>
+        (p.admin==='admin'||p.admin==='superadmin'||p.isAdmin===true||p.isSuperAdmin===true) &&
+        [p.id,p.lid,p.phoneNumber].some(value=>own.has(bare(value))));
+      if(!admin)throw new Error('Only a verified group admin can review pending join requests');
+      if(typeof sock.groupRequestParticipantsList!=='function')throw new Error('Join-request review is unavailable on this connection');
+      this.check(a.chat);
+      const pending=await sock.groupRequestParticipantsList(a.chat);
+      this.check(a.chat);
+      if(!Array.isArray(pending))throw new Error('WhatsApp did not return a join-request list');
+      const ids=new Set();let partial=false;
+      for(const row of pending){
+        const person=bare(row?.jid);
+        if(!person){partial=true;continue;}
+        if(ids.has(person))continue;
+        if(ids.size===100){partial=true;continue;}
+        ids.add(person);
+      }
+      return {...metadata,joinRequests:{requests:[...ids].map(id=>({id})),partial}};
+    });
     add('update_group','Update a group subject or description. Requires suitable WhatsApp permissions.',{chat,subject:z.string().min(1).max(100).optional(),description:z.string().max(2048).optional()},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');if(!a.subject&&a.description===undefined)throw new Error('Provide subject or description');if(a.subject)await w.connected().groupUpdateSubject(a.chat,a.subject);if(a.description!==undefined)await w.connected().groupUpdateDescription(a.chat,a.description);return {status:'submitted'};},{write:true,destructive:true});
     add('set_chat_settings','Archive/unarchive or mute/unmute a chat. The archive action needs a synced last message.',{chat,archived:z.boolean().optional(),muted:z.boolean().optional()},async a=>{
       const socket=w.connected();

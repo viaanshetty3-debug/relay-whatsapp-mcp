@@ -4,6 +4,12 @@ export const MEDIA_LIMIT=500*1024*1024;
 // Tool transports carry small payloads; larger attachments remain available in full through file handles.
 export const INLINE_MEDIA_LIMIT=8*1024*1024;
 export const MEDIA_CHUNK_SIZE=1024*1024;
+const deliveryLabels=Object.freeze(['error','sending','sent','delivered','read','played']);
+// Baileys WebMessageInfo.Status reports acknowledgments, not a guarantee at send submission.
+export function messageDeliveryStatus(value) {
+  const code=typeof value==='string'&&/^[0-5]$/.test(value)?Number(value):value;
+  return Number.isInteger(code)?deliveryLabels[code]??null:null;
+}
 const raster=new Set(['image/jpeg','image/png','image/webp','image/gif']);
 export function messageContent(content) {
   for(let i=0;content&&i<10;i++){
@@ -39,13 +45,27 @@ export function mediaThumbnail(message) {
   return thumbnail?{mimeType:'image/jpeg',base64:thumbnail.toString('base64')}:undefined;
 }
 export function publicMessage(message) {
-  const {raw,...rest}=message,media=mediaInfo(message);
+  const {raw,pollBallots,pollOptions,...rest}=message,media=mediaInfo(message);
   return {...rest,...(media?{media,hasMedia:true}:{})};
+}
+// "1-3" or "2, 5, 8-10" -> [1,2,3] / [2,5,8,9,10], in order with repeats removed. Page numbers start at 1.
+export const PAGE_SPEC=/^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$/;
+export function parsePages(spec,max) {
+  if(!PAGE_SPEC.test(spec))throw new Error('pages must look like 1-3 or 2,5,8-10');
+  const pages=new Set();
+  for(const part of spec.split(',')){
+    const [from,to=from]=part.split('-').map(n=>Number(n.trim()));
+    if(from<1||to<from)throw new Error('Page ranges count from 1 and go upward, like 1-3');
+    if(to-from+1+pages.size>max*4)throw new Error('Choose at most '+max+' pages at a time');
+    for(let n=from;n<=to;n++)pages.add(n);
+  }
+  if(pages.size>max)throw new Error('Choose at most '+max+' pages at a time');
+  return [...pages].sort((a,b)=>a-b);
 }
 export function mediaToolResult(name,result) {
   if(name==='get_media_analysis' && result.frames){
     const {frames,...metadata}=result;
-    return {content:[{type:'text',text:JSON.stringify(metadata)},...frames.flatMap(frame=>[{type:'text',text:'Video frame at '+frame.seconds+' seconds'},{type:'image',mimeType:'image/jpeg',data:frame.base64}])]};
+    return {content:[{type:'text',text:JSON.stringify(metadata)},...frames.flatMap(frame=>[{type:'text',text:frame.page?'PDF page '+frame.page+(result.pageCount?' of '+result.pageCount:''):'Video frame at '+frame.seconds+' seconds'},{type:'image',mimeType:'image/jpeg',data:frame.base64}])]};
   }
   if(name!=='read_media')return {content:[{type:'text',text:JSON.stringify(result)}]};
   if(!result.base64)return {content:[{type:'text',text:JSON.stringify({...result,note:'This attachment is available in full through read_media_chunk. If your client cannot interpret it, call analyze_media and poll get_media_analysis for transcription, extracted text, video frames or a local model description.'})}]};
