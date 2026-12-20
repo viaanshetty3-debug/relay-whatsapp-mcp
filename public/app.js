@@ -297,10 +297,23 @@ async function refreshMessages(scroll=false){
   if($('#load-more'))$('#load-more').onclick=guarded(async()=>{const old=container.scrollHeight;pageSize=Math.min(500,pageSize+100);await refreshMessages();container.scrollTop=container.scrollHeight-old;});
   if($('#load-older'))$('#load-older').onclick=guarded(async()=>{
     const button=$('#load-older');button.disabled=true;button.textContent='Asking your phone for older messages…';
-    await api('/api/history',{chat});const before=messages.length;
-    // They arrive through WhatsApp's history sync, usually within a few seconds (the phone must be online).
-    for(const wait of [2000,4000,8000]){await new Promise(r=>setTimeout(r,wait));if(selected!==chat)return;const n=(await tool('get_messages',{chat,limit:500})).length;if(n>before){pageSize=Math.min(500,Math.max(pageSize,n));const old=container.scrollHeight;await refreshMessages();container.scrollTop=container.scrollHeight-old;return;}}
-    if($('#load-older')){$('#load-older').disabled=false;$('#load-older').textContent='No older messages arrived. Is your phone online? Try again ↑';}
+    const seen=new Set(messages.map(m=>m.id));
+    const {before}=await api('/api/history',{chat});
+    for(const wait of [2000,4000,8000]){
+      await new Promise(r=>setTimeout(r,wait));
+      if(selected!==chat || !button.isConnected)return;
+      const rows=await tool('get_messages',{chat,limit:500});
+      if(selected!==chat || !button.isConnected)return;
+      if(rows.some(m=>m.id && !seen.has(m.id) && Number.isFinite(m.timestamp) && Number.isFinite(before) && m.timestamp<before)){
+        pageSize=Math.min(500,Math.max(pageSize,rows.length));
+        const old=container.scrollHeight;
+        await refreshMessages();
+        if(selected===chat)container.scrollTop=container.scrollHeight-old;
+        return;
+      }
+    }
+    button.disabled=false;
+    button.textContent='No earlier messages visible yet. Try again ↑';
   });
   if(scroll||nearBottom)container.scrollTop=container.scrollHeight;
 }
