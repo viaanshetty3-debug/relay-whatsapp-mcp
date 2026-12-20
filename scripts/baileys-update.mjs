@@ -11,7 +11,7 @@
 // Release guard: automatic releases stop at the 1.19.x line, the last 1.x line before 2.0.0. From 1.19.x the
 // next minor bump would be 1.20.0, so `check` reports "blocked": true and `apply` refuses; a person decides
 // what 2.0.0 is and releases it by hand.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,7 +81,8 @@ export function apply(version, { today = new Date().toISOString().slice(0, 10) }
   return { relay, before, after: version };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths: on macOS /var is a symlink to /private/var, so plain paths can differ for the same file.
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const [command, version] = process.argv.slice(2);
   if (command === 'check') {
     const current = readJson('package.json').dependencies[PKG];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +34,7 @@ test('release guard: majors without a ceiling are not limited; odd versions are 
 
 // Runs the real CLI (`node scripts/baileys-update.mjs apply <ver>`) on a throwaway copy, never on the checkout.
 function sandbox(version) {
-  // Real path: on macOS the temp folder is a symlink, and the script only runs as a CLI when its own path matches.
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-guard-')));
+  const dir = mkdtempSync(join(tmpdir(), 'relay-guard-'));
   mkdirSync(join(dir, 'scripts'));
   copyFileSync(join(ROOT, 'scripts', 'baileys-update.mjs'), join(dir, 'scripts', 'baileys-update.mjs'));
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'relay-whatsapp-mcp', version, type: 'module', dependencies: { '@whiskeysockets/baileys': '7.2.3' } }, null, 2) + '\n');
