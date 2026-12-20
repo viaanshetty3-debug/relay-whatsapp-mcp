@@ -1,3 +1,4 @@
+import { localPollResults } from './poll-results.js';
 import { z } from 'zod';
 import { downloadQueue } from './media-queue.js';
 import { readFileSync } from 'node:fs';
@@ -279,6 +280,7 @@ export class Bridge {
       if(!name||digits.length<7||digits.length>15)throw new Error('Give a name and a phone number with country code');
       const vcard=`BEGIN:VCARD\nVERSION:3.0\nN:;${name};;;\nFN:${name}\nTEL;type=CELL;waid=${digits}:+${digits}\nEND:VCARD`;
       return w.send(a.chat,{contacts:{displayName:name,contacts:[{displayName:name,vcard}]}});},{write:true});
+    add('get_poll_results','Read locally observed counts for one synced poll. Coverage is partial or unavailable; never requests updates or sends receipts.',{chat,id},a=>localPollResults(this.message(a.chat,a.id)));
     add('create_poll','Create a poll in a chat.',{chat,name:z.string().min(1).max(255),options:z.array(z.string().min(1).max(100)).min(2).max(12),selectableCount:z.number().int().min(1).max(12).default(1)},a=>{
       if(a.selectableCount>a.options.length || new Set(a.options).size!==a.options.length)throw new Error('Poll options must be unique and selectableCount cannot exceed option count');
       return w.send(a.chat,{poll:{name:a.name,values:a.options,selectableCount:a.selectableCount}});

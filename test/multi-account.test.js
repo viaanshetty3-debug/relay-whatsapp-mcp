@@ -87,6 +87,34 @@ async function laptop(t, { dir = mkdtempSync(join(tmpdir(), 'relay-acct-')), svc
 }
 const names = r => r.json.map(p => p.name).sort();
 
+test('quick replies belong to the owner and profile and persist across a restart', async t => {
+  const pc = await laptop(t), call = pc.browser();
+  const path = '/api/quick-replies', reply = {title:'Greeting', text:'Hello there'};
+  assert.equal((await call(path)).status, 401);
+  await pc.signUp(call, ADA);
+  for (const body of [{...reply,title:' '},{...reply,title:'x'.repeat(81)},
+                      {...reply,text:' '},{...reply,text:'x'.repeat(4097)}]) {
+    assert.equal((await call(path,{body})).status,400);
+  }
+  const saved = await call(path,{body:reply});
+  assert.equal(saved.status,201);
+  const remove = path+'/'+saved.json.id+'/delete';
+  const other = await call('/api/profiles',{body:{name:'Alternate'}});
+  assert.deepEqual((await call(path+'?profile='+other.json.id)).json,[]);
+  await pc.signUp(call, BOB);
+  assert.deepEqual((await call(path)).json,[]);
+  await call(remove,{body:{}});
+  await call('/auth/switch',{body:{account:'default'}});
+  assert.deepEqual((await call(path)).json,[saved.json]);
+  await pc.close();
+  const restarted = await laptop(t,{dir:pc.dir,readOnly:true});
+  const read = restarted.browser(), bearer = restarted.config.token;
+  assert.deepEqual((await read(path,{bearer})).json,[saved.json]);
+  assert.equal((await read(remove,{bearer,body:{}})).status,400);
+  assert.equal((await read(path,{bearer,body:reply})).status,400);
+  assert.deepEqual((await read(path,{bearer})).json,[saved.json]);
+});
+
 test('two accounts on one computer: separate WhatsApp profiles, chats, AI clients and tokens', async t => {
   const pc = await laptop(t), call = pc.browser();
   await pc.signUp(call, ADA);

@@ -3,7 +3,7 @@
 // This only changes what the AI is offered; the dashboard still has every tool.
 export const TOOLSETS={
   core:['status','list_profiles','list_chats','list_contacts','get_messages','search_messages','wait_updates','send_message','react_message','mark_read','get_contact_info','list_media','read_media','download_media','send_media','send_voice_note','transcribe_voice_note','save_draft','schedule_message','list_scheduled'],
-  messages:['edit_message','delete_message','delete_message_for_me','forward_message','message_info','star_message','pin_message','list_starred','list_links','export_chat','clear_chat','send_event','send_contact','create_poll','set_presence','subscribe_presence','list_drafts','delete_draft','cancel_scheduled'],
+  messages:['edit_message','delete_message','delete_message_for_me','forward_message','message_info','star_message','pin_message','list_starred','list_links','export_chat','clear_chat','send_event','send_contact','create_poll','get_poll_results','set_presence','subscribe_presence','list_drafts','delete_draft','cancel_scheduled'],
   media:['media_capabilities','analyze_media','get_media_analysis','cancel_media_analysis','delete_cached_media','create_media_upload','upload_media_chunk','read_media_chunk'],
   voice:['list_voices','voice_settings','list_calls','decline_call'],
   groups:['create_group','add_to_group','get_group','update_group','set_chat_settings','set_disappearing_messages'],

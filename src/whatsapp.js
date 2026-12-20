@@ -1,3 +1,4 @@
+import { pollMetadata, observePoll } from './poll-results.js';
 import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
 import { mkdirSync, existsSync, rmSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs';
@@ -195,6 +196,8 @@ export class WhatsApp extends EventEmitter {
             if(update.message.editedMessage)this.store.message({...this.store.getMessage(key.remoteJid,key.id),edited:true});
           }
           const current=this.store.getMessage(key.remoteJid,key.id);
+          const ballots = observePoll(current, update.pollUpdates, jid => this.canonical(String(jid || '').replace(/:\d+@/, '@')));
+          if (ballots) current.pollBallots = ballots;
           this.store.message({...current,status:update.status??current.status,deleted:update.messageStubType===1 || current.deleted});
         }
         this.store.event('message.update',key.remoteJid,{id:key.id,status:update.status,deleted:update.messageStubType===1});
@@ -293,7 +296,7 @@ export class WhatsApp extends EventEmitter {
     const forwarded=!!content?.contextInfo?.isForwarded;
     const timestamp=Number(m.messageTimestamp || Math.floor(Date.now()/1000));
     const media=mediaInfo({message:body});
-    const value={chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
+    const value={...pollMetadata(kind,content),chat,id,key:m.key,fromMe:!!m.key.fromMe,sender,pushName:m.pushName,text,kind,timestamp,status:m.status,hasMedia:!!media,media,...(forwarded?{forwarded:true}:{}),...(mentioned.length?{mentions:mentioned.map(j=>({id:this.canonical(j),name:this.nameFor(j)}))}:{}),raw:JSON.stringify(m,this.BufferJSON.replacer)};
     const fresh=this.store.message(value);
     const oldChat=this.store.getChat(chat);
     this.store.put('chats',{id:chat,...(!oldChat?.conversationTimestamp || timestamp>=Number(oldChat.conversationTimestamp)?{conversationTimestamp:timestamp,preview:text}:{}),...(!m.key.fromMe&&m.pushName&&!chat.endsWith('@g.us')&&!oldChat?.name?{name:m.pushName}:{})});

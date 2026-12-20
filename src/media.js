@@ -45,7 +45,7 @@ export function mediaThumbnail(message) {
   return thumbnail?{mimeType:'image/jpeg',base64:thumbnail.toString('base64')}:undefined;
 }
 export function publicMessage(message) {
-  const {raw,...rest}=message,media=mediaInfo(message);
+  const {raw,pollBallots,pollOptions,...rest}=message,media=mediaInfo(message);
   return {...rest,...(media?{media,hasMedia:true}:{})};
 }
 // "1-3" or "2, 5, 8-10" -> [1,2,3] / [2,5,8,9,10], in order with repeats removed. Page numbers start at 1.
