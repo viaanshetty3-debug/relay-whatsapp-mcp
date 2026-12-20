@@ -316,13 +316,13 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `status` | 🟢 | Connection state, live event cursor, counts and capabilities |
 | `list_profiles` | 🟢 | The WhatsApp profiles linked to this Relay (id, name, connection state, phone); pass one as `profile` to any other tool to use that WhatsApp |
 | `list_chats` | 🟢 | Chats with names, unread counts, previews and exact chat IDs (JIDs) |
-| `list_contacts` | 🟢 | Search contact names and WhatsApp IDs |
-| `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Never sends read receipts |
+| `list_contacts` | 🟢 | Search synced contacts and permitted direct chats by name, phone number, or WhatsApp ID |
+| `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Compact by default with readable delivery status; use `raw: true` for expanded, sanitized metadata. Never sends read receipts |
 | `search_messages` | 🟢 | Text search across one chat or every permitted chat, ignoring case and accents; `context` adds the messages just before and after each hit; `sender` narrows it to one person |
 | `wait_updates` | 🟢 | Live messages, edits, receipts, reactions and presence after a durable cursor |
 | `export_chat` | 🟢 | Export a page of history as JSON or plain text |
 | **Sending and changing messages** | | |
-| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions` and a link preview card under the first link; `requestId` de-duplicates retries |
+| `send_message` | 🟡 | Send a text or reply, with optional @-`mentions` and a link preview card under the first link; `requestId` de-duplicates retries. A submitted send is not a delivery confirmation; check `message_info` with the returned message ID |
 | `choose_option` | 🟡 | Tap a button or pick a list option in a business message (booking, order, delivery); without `option` it lists the choices |
 | `edit_message` | 🔴 | Edit your own text message (WhatsApp time limits apply) |
 | `delete_message` | 🔴 | Delete your own message for everyone |
@@ -339,7 +339,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `mark_read` | 🟡 | Send read receipts for specific messages, only when you ask |
 | **Media** | | |
 | `list_media` | 🟢 | Find photos, videos, voice notes, stickers and documents in history |
-| `download_media` | 🟢 | Download an attachment up to 500 MB (inline if small, otherwise a file handle) |
+| `download_media` | 🟢 | Download an attachment up to 500 MB as a private, temporary file handle. Use `delivery: "inline"` only for small files when base64 is needed; use `read_media` for a native preview |
 | `read_media` | 🟢 | Inspect an attachment as a native image, audio or document, or as a file handle |
 | `read_media_chunk` | 🟢 | Read a cached attachment in bounded chunks |
 | `media_capabilities` | 🟢 | Check local transcription, PDF, video-frame and vision support |

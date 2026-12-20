@@ -63,12 +63,12 @@ test('official MCP client receives native images/audio and embedded text, PDF an
   assert.equal((await read('sticker')).content[1].type,'image');
   assert.equal((await read('missing')).isError,true);
 });
-test('read_media respects allowlist and deletions before download, works read-only, and preserves original download API',async t=>{
+test('read_media respects allowlist and deletions before download, works read-only, and preserves explicit inline download',async t=>{
   const {bridge,insert,store,wa}=fixture(t,{allowed:new Set([chat]),readOnly:true});let downloads=0;const original=wa.download;wa.download=(...a)=>{downloads++;return original(...a);};
   insert('photo','imageMessage',{mimetype:'image/png'});insert('private','imageMessage',{mimetype:'image/png'},image,other);
   await assert.rejects(bridge.call('read_media',{chat:other,id:'private'}),/ALLOWED_CHATS/);assert.equal(downloads,0);
   const read=await bridge.call('read_media',{chat,id:'photo'});assert.equal(read.base64,image.toString('base64'));
-  assert.equal((await bridge.call('download_media',{chat,id:'photo'})).base64,read.base64);
+  assert.equal((await bridge.call('download_media',{chat,id:'photo',delivery:'inline'})).base64,read.base64);
   store.message({...store.getMessage(chat,'photo'),deleted:true});await assert.rejects(bridge.call('read_media',{chat,id:'photo'}),/deleted/);assert.equal(downloads,2);
 });
 test('WhatsApp download decrypts with the library and enforces both declared and streamed byte limits',async t=>{
@@ -77,6 +77,7 @@ test('WhatsApp download decrypts with the library and enforces both declared and
   const wa=new WhatsApp(store,{allowed:new Set()},library);wa.state='connected';wa.sock={updateMediaMessage:()=>{}};
   const put=length=>store.message({chat,id:'photo',timestamp:1,text:'',raw:JSON.stringify({message:{imageMessage:{mediaKey:'test',directPath:'/test',mimetype:'image/png',fileLength:length}}})});
   put(100);assert.equal((await wa.download(chat,'photo')).base64,image.toString('base64'));assert.equal(requests,1);
+  await assert.rejects(wa.download(chat,'photo',1),/inline download limit/);assert.equal(requests,1);
   put(MEDIA_LIMIT+1);await assert.rejects(wa.download(chat,'photo'),/500 MB/);assert.equal(requests,1);
   put(0);let destroyed=false;library.downloadMediaMessage=async()=>({async *[Symbol.asyncIterator](){const chunk=Buffer.alloc(1024*1024);for(let n=0;n<500;n++)yield chunk;yield Buffer.from('x');},destroy(){destroyed=true;}});
   await assert.rejects(wa.download(chat,'photo'),/500 MB/);assert.equal(destroyed,true);

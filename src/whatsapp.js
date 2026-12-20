@@ -411,14 +411,15 @@ export class WhatsApp extends EventEmitter {
     if(!m)throw new Error('WhatsApp returned no message acknowledgment');
     this.ingest(m,true);return {id:m.key.id,chat,key:m.key,status:'submitted'};
   }
-  async download(chat,id) {
+  async download(chat,id,maxBytes=MEDIA_LIMIT) {
+    const limitError=maxBytes===MEDIA_LIMIT?'Media exceeds the 500 MB attachment limit':'Media exceeds the inline download limit';
     const raw=this.raw(chat,id);if(!raw)throw new Error('Message not found');
     const body=this.lib.normalizeMessageContent(raw.message);
     const media=Object.entries(body || {}).find(([kind,value])=>MEDIA_KINDS[kind] && value?.mediaKey)?.[1];
     if(!media)throw new Error('No downloadable media');
-    if((mediaInfo({message:body})?.sizeBytes || 0)>MEDIA_LIMIT)throw new Error('Media exceeds the 500 MB attachment limit');
+    if((mediaInfo({message:body})?.sizeBytes || 0)>maxBytes)throw new Error(limitError);
     const stream=await this.lib.downloadMediaMessage(raw,'stream',{}, {logger:pino({level:'silent'}),reuploadRequest:this.connected().updateMediaMessage});
-    const chunks=[];let size=0;for await(const c of stream){size+=c.length;if(size>MEDIA_LIMIT){stream.destroy?.();throw new Error('Media exceeds the 500 MB attachment limit');}chunks.push(c);}
+    const chunks=[];let size=0;for await(const c of stream){size+=c.length;if(size>maxBytes){stream.destroy?.();throw new Error(limitError);}chunks.push(c);}
     return {mimeType:media.mimetype || 'application/octet-stream',filename:media.fileName || id,base64:Buffer.concat(chunks).toString('base64')};
   }
   async downloadToFile(chat,id,destination) {

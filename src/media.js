@@ -4,6 +4,12 @@ export const MEDIA_LIMIT=500*1024*1024;
 // Tool transports carry small payloads; larger attachments remain available in full through file handles.
 export const INLINE_MEDIA_LIMIT=8*1024*1024;
 export const MEDIA_CHUNK_SIZE=1024*1024;
+const deliveryLabels=Object.freeze(['error','sending','sent','delivered','read','played']);
+// Baileys WebMessageInfo.Status reports acknowledgments, not a guarantee at send submission.
+export function messageDeliveryStatus(value) {
+  const code=typeof value==='string'&&/^[0-5]$/.test(value)?Number(value):value;
+  return Number.isInteger(code)?deliveryLabels[code]??null:null;
+}
 const raster=new Set(['image/jpeg','image/png','image/webp','image/gif']);
 export function messageContent(content) {
   for(let i=0;content&&i<10;i++){

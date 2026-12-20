@@ -432,7 +432,7 @@ $('#attach-menu').addEventListener('click',guarded(async e=>{
 }));
 async function sendFrom(dialogId,errorId,run){
   const chat=selected;if(!chat)return;
-  try{await run(chat);$(dialogId).close();await refreshMessages(true);await refreshChats();toast('Sent');}
+  try{await run(chat);$(dialogId).close();await refreshMessages(true);await refreshChats();toast(state.demo?'Saved in demo chat':'Message submitted');}
   catch(e){$(errorId).textContent=e.message;}
 }
 $('#poll-form').addEventListener('submit',e=>{e.preventDefault();sendFrom('#poll-dialog','#poll-error',async chat=>{

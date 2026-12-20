@@ -69,7 +69,7 @@
   },
   {
     "name": "list_contacts",
-    "description": "Search synced contact names and WhatsApp IDs.",
+    "description": "Search saved contacts and permitted direct chats by name, full phone number or WhatsApp ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -111,7 +111,7 @@
   },
   {
     "name": "get_messages",
-    "description": "Read synced messages, newest first. Reading does not send read receipts. Paginate using offset or before.",
+    "description": "Read compact synced messages without sending read receipts. Use raw:true for expanded, sanitized public metadata.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -169,6 +169,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "raw": {
+          "default": false,
+          "description": "Include the legacy public fields, such as message keys and per-recipient receipts. Never includes the stored WhatsApp payload.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -318,7 +323,7 @@
   },
   {
     "name": "send_message",
-    "description": "Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation.",
+    "description": "Send a text message or reply. Resolve the recipient first. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. A submitted send is not a delivery confirmation; use message_info with the returned message ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -832,7 +837,7 @@
   },
   {
     "name": "download_media",
-    "description": "Download an attachment up to 500 MB. Small files return base64; large files return a private fileId usable with read_media_chunk or analyze_media, without putting the whole file in model context.",
+    "description": "Download media up to 500 MB and return a private cached file handle. Use explicit delivery:inline only when bounded base64 is needed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -852,6 +857,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "delivery": {
+          "default": "file",
+          "description": "Return a private file handle by default; inline includes base64 only within the existing small-file limit",
+          "type": "string",
+          "enum": [
+            "file",
+            "inline"
+          ]
         }
       },
       "required": [
