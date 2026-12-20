@@ -57,7 +57,7 @@ test('setup advice fits the computer: Termux, macOS, Linux, Windows', () => {
   assert.match(mediaSetupHint({ env: {}, platform: 'darwin' }), /Enable Media Analysis\.command/);
   assert.match(mediaSetupHint({ env: {}, platform: 'linux' }), /python3 scripts\/setup-media-analysis\.py/);
   assert.match(mediaPythonPath({ env: {}, platform: 'win32', root: 'C:\\relay' }), /Scripts[\\/]python\.exe$/);
-  assert.match(mediaPythonPath({ env: {}, platform: 'linux', root: '/relay' }), /\.media-venv\/bin\/python$/);
+  assert.match(mediaPythonPath({ env: {}, platform: 'linux', root: '/relay' }), /\.media-venv[\\/]bin[\\/]python$/, 'path separators follow the computer running the test');
 });
 
 test('media_capabilities reports the missing Python, and an analysis job fails with that reason', async t => {
