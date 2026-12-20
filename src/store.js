@@ -12,6 +12,10 @@ export function toSeconds(v) {
 // Case- and accent-insensitive: "cafe" finds "Café", "jose" finds "José".
 export const fold = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const likeText = (text, query) => fold(text).includes(fold(query));
+// Word search: the words of a query, folded, without very short or repeated ones.
+export const queryWords = query => [...new Set(fold(query).split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2))].slice(0, 12);
+// How many of the words a text contains (each counted once).
+export const wordHits = (text, words) => { const t = fold(text); return words.reduce((n, w) => n + (t.includes(w) ? 1 : 0), 0); };
 
 // With a vault (see vault.js), everything that says who or what is encrypted:
 //   - message, chat, contact, event, job, draft and setting contents: AES-256-GCM
@@ -202,7 +206,7 @@ export class Store extends EventEmitter {
     if (media) { clauses.push("kind IS NOT NULL AND kind NOT IN ('conversation','extendedTextMessage','protocolMessage','reactionMessage') AND COALESCE(deleted,0)=0"); }
     return this.db.prepare(`SELECT COUNT(*) n FROM messages WHERE ${clauses.join(' AND ')}`).get(...values).n;
   }
-  messages({chat, query='', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all',messageKind,starred,notDeleted=false,sender}={}) {
+  messages({chat, query='', match='phrase', before, after, limit=100, offset=0, fromMe,mediaOnly=false,mediaKind='all',messageKind,starred,notDeleted=false,sender}={}) {
     const clauses = [], values=[];
     if(chat) { clauses.push('chat=?'); values.push(this.h(chat)); }
     // Text is matched here, not by SQLite, so the search is case- and accent-insensitive ("cafe" finds "Café")
@@ -222,10 +226,22 @@ export class Store extends EventEmitter {
     if(sender) { clauses.push('sender=?'); values.push(this.h(sender)); }
     const sql = `SELECT data FROM messages ${clauses.length?'WHERE '+clauses.join(' AND '):''} ORDER BY timestamp DESC,id DESC`;
     if (!scan) return this.db.prepare(sql + ' LIMIT ? OFFSET ?').all(...values,limit,offset).map(r=>this.unseal(r.data, 'message'));
+    // match: 'phrase' (the exact text), 'all' (every word, any order) or 'any' (any word, best matches first).
+    const words = match === 'phrase' ? null : queryWords(query);
+    if (words && !words.length) return [];
+    if (match === 'any') {
+      const hits = [];
+      for (const r of this.db.prepare(sql).iterate(...values)) {
+        const m = this.unseal(r.data, 'message'), score = wordHits(m.text, words);
+        if (score) hits.push({ m, score });
+        if (hits.length >= 5000) break;
+      }
+      return hits.sort((a, b) => b.score - a.score || (b.m.timestamp ?? 0) - (a.m.timestamp ?? 0)).slice(offset, offset + limit).map(h => h.m);
+    }
     const out = []; let skipped = 0;
     for (const r of this.db.prepare(sql).iterate(...values)) {
       const m = this.unseal(r.data, 'message');
-      if (!likeText(m.text, query)) continue;
+      if (words ? wordHits(m.text, words) < words.length : !likeText(m.text, query)) continue;
       if (skipped++ < offset) continue;
       out.push(m); if (out.length >= limit) break;
     }

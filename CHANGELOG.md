@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0 — 2026-12-21
+
+Relay 2.0: catch up on WhatsApp in one question, and find old conversations by topic. 64 tools, free and MIT.
+
+### Added
+- **Inbox digest:** new `inbox_digest` tool answers "what did I miss?": new messages from other people since the last check, grouped by chat (busiest first) with counts and the latest few in brief form. It remembers where it stopped, so the next digest shows only what's new (`since` to choose the start, `remember: false` to leave it alone). Respects `ALLOWED_CHATS`; never sends read receipts.
+- **Topic search:** `search_messages` takes `match: "all"` (every word, in any order: "pickup cafe" finds "café pickup at 6") and `match: "any"` (any word, best matches first), so your AI can find past conversations on a topic before drafting a reply. The default (`phrase`) is unchanged.
+
+### Changed
+- **Automatic WhatsApp-library releases bump the patch number** (2.0.0 → 2.0.1). Minor and major versions are for feature releases made by a person.
+- No breaking changes: tools, settings and data from 1.x work as before. Upgrade with `npx relay-whatsapp-mcp@latest` (or `npm i -g relay-whatsapp-mcp@latest`). Relay's own auto-update stays within 1.x, so moving to 2.0 is your choice.
+
 ## 1.16.0 — 2026-12-20
 
 ### Added
