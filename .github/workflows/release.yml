@@ -5,8 +5,8 @@ name: Release
 # ("trusted publishing"), which is set up once on npmjs.com.
 #
 # Automatic Baileys updates: every day this workflow checks npm for a newer Baileys (the WhatsApp
-# library). When there is one, it pins it, runs lint and all tests, bumps Relay's minor version
-# (1.5.0 → 1.6.0), commits, tags and publishes, all in this one workflow (a tag pushed by a workflow
+# library). When there is one, it pins it, runs lint and all tests, bumps Relay's patch version
+# (1.16.0 → 1.16.1; minor and major numbers are for feature releases made by a person), commits, tags and publishes, all in this one workflow (a tag pushed by a workflow
 # does not start other workflows, and npm only trusts this file). If the tests fail, or Baileys
 # changes its major version, nothing is released and an issue is opened instead.
 
@@ -74,7 +74,7 @@ jobs:
             gh issue create --title "$title" --body "Relay pins Baileys ${{ steps.check.outputs.current }}. A new major version can change how Relay talks to WhatsApp, so the daily update job did not release it. Update it by hand, test it on a real WhatsApp account, then release."
           fi
 
-      - name: Update Baileys and bump Relay's minor version
+      - name: Update Baileys and bump Relay's patch version
         id: apply
         if: steps.check.outputs.update == 'true' && steps.check.outputs.major == 'false'
         run: |
