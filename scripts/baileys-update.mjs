@@ -8,8 +8,8 @@
 // "update" is true only when npm's `latest` Baileys is newer than the pinned one. "major" is true when
 // the major version changes (for example 7 → 8): the workflow then opens an issue instead of releasing.
 //
-// Release guard: an automatic release needs Relay's own version to be a plain x.y.z number. Minor bumps have
-// no ceiling (1.19.x becomes 1.20.0 and so on); AUTO_RELEASE_CEILING can set one per major if that is wanted.
+// Release guard: an automatic release needs Relay's own version to be a plain x.y.z number, and it only bumps
+// the patch number (1.16.0 → 1.16.1). Feature releases (1.17.0, 2.0.0) are made by a person, never by this job.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
@@ -40,20 +40,13 @@ export function compare(a, b) {
 }
 
 export const nextMinor = version => { const [major, minor] = version.split('.').map(Number); return `${major}.${minor + 1}.0`; };
+export const nextPatch = version => { const [major, minor, patch] = version.split('.').map(Number); return `${major}.${minor}.${patch + 1}`; };
 
-// The last minor line automatic releases may reach on each major. Majors not listed are not limited; none are.
-export const AUTO_RELEASE_CEILING = {};
-
-// Says whether an automatic minor bump from Relay `current` may be released, and why not.
-export function releaseGuard(current, { ceiling = AUTO_RELEASE_CEILING } = {}) {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(current));
-  if (!match) return { allowed: false, current, next: null, reason: `Relay version "${current}" is not a plain x.y.z release, so no automatic release is made.` };
-  const major = Number(match[1]), minor = Number(match[2]), next = nextMinor(current);
-  const last = ceiling[major];
-  if (last !== undefined && minor + 1 > last) {
-    return { allowed: false, current, next, reason: `Relay ${current} is on the last automatic ${major}.x line (${major}.${last}.x). The next automatic bump would be ${next}; the next release after ${major}.${last}.x needs a person.` };
-  }
-  return { allowed: true, current, next, reason: null };
+// Automatic releases only update the WhatsApp library, so they bump the patch number (1.16.0 → 1.16.1).
+// Minor and major numbers (1.17, 2.0) are kept for releases with new features, which a person makes.
+export function releaseGuard(current) {
+  if (!/^\d+\.\d+\.\d+$/.test(String(current))) return { allowed: false, current, next: null, reason: `Relay version "${current}" is not a plain x.y.z release, so no automatic release is made.` };
+  return { allowed: true, current, next: nextPatch(current), reason: null };
 }
 
 export function check(current, latest) {
