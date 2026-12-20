@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { downloadQueue } from './media-queue.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -64,7 +65,7 @@ export class Bridge {
   mediaFile(id){const entry=this.requireFiles().get(id);this.check(entry.chat);if(entry.type==='download')this.message(entry.chat,entry.messageId);return entry;}
   async downloadMedia(chat,id,delivery='inline'){
     if(!this.mediaFiles){
-      if(delivery==='inline')return this.wa.download(chat,id,INLINE_MEDIA_LIMIT);
+      if(delivery==='inline')return downloadQueue(this.wa).run(()=>this.wa.download(chat,id,INLINE_MEDIA_LIMIT));
       throw new Error('Media file storage is not configured');
     }
     const entry=await this.mediaFiles.prepare(this.wa,chat,id);
