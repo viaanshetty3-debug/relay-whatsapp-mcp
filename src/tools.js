@@ -181,7 +181,7 @@ export class Bridge {
       else list=s.messages(withSender(a));
       return format==='brief'?brief(a,list):list.map(project);
     });
-    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit. Use format:"brief" or "compact" for smaller results.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)'),...formatOptions},a=>{
+    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). Use match:"all" for every word in any order, or match:"any" to find past conversations on a topic, best matches first (good before drafting a reply). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit. Use format:"brief" or "compact" for smaller results.',{...filters,chat:chat.optional(),query:z.string().max(65000),match:z.enum(['phrase','all','any']).default('phrase').describe('phrase: the exact text (default). all: every word, in any order ("pickup cafe" finds "café pickup at 6"). any: any of the words, best matches first, for finding past conversations on a topic.'),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)'),...formatOptions},a=>{
       a=withSender(a);const format=formatOf(a,'full');
       const shape=list=>format==='brief'?brief(a,list,{withChat:!a.chat,context:a.context}):list.map(m=>format==='compact'?(a.context?{...compactMessage(m),context:withContext(m,a.context).context}:compactMessage(m)):withContext(m,a.context));
       if(a.chat || !this.config.allowed.size)return shape(s.messages(a));
@@ -189,6 +189,33 @@ export class Bridge {
       let scan=0;const found=[];
       while(found.length<a.offset+a.limit){const page=s.messages({...a,limit:500,offset:scan});if(!page.length)break;found.push(...page.filter(m=>this.permitted(m.chat)));scan+=page.length;}
       return shape(found.slice(a.offset,a.offset+a.limit));
+    });
+    add('inbox_digest','What came in since the last check: new messages from other people in the chats you allow, grouped by chat (busiest first) with counts and the latest few in brief form. Reading does not send read receipts. By default it starts where the previous digest ended and remembers this check; pass since to choose the start instead.',{
+      since:z.string().max(40).optional().describe('ISO 8601 date or time to start from, like 2026-12-20T08:00:00+08:00. Default: the previous digest, or the last 24 hours the first time.'),
+      perChat:z.number().int().min(1).max(20).default(5).describe('Latest messages to show per chat'),
+      maxChats:z.number().int().min(1).max(100).default(30),
+      includeGroups:z.boolean().default(true),
+      remember:z.boolean().default(true).describe('Remember this check, so the next digest starts here'),
+      timeZone:z.string().max(64).optional(),textLimit:z.number().int().min(20).max(2000).default(300),
+    },a=>{
+      const now=Math.floor(Date.now()/1000),last=s.kv('digest:last-check');
+      let start;
+      if(a.since){const t=Date.parse(a.since);if(!Number.isFinite(t))throw new Error('since must be an ISO 8601 date or time');start=Math.floor(t/1000);}
+      else start=Number.isFinite(last)?last:now-86400;
+      const zone=timeZoneName(a.timeZone||process.env.RELAY_TIME_ZONE),nameOf=nameLookup(),chatNames=new Map(s.list('chats').map(c=>[c.id,c.name]));
+      const quiet=new Set(['reactionMessage','protocolMessage','senderKeyDistributionMessage']);
+      const found=s.messages({after:start,fromMe:false,notDeleted:true,limit:5000}).filter(m=>this.permitted(m.chat)&&!quiet.has(m.kind)&&m.chat!=='status@broadcast'&&(a.includeGroups||!m.chat.endsWith('@g.us')));
+      const groups=new Map();
+      for(const m of found){const g=groups.get(m.chat)||{chat:m.chat,messages:[]};g.messages.push(m);groups.set(m.chat,g);}
+      const chats=[...groups.values()].sort((x,y)=>y.messages.length-x.messages.length||y.messages[0].timestamp-x.messages[0].timestamp).slice(0,a.maxChats).map(g=>({
+        chat:g.chat,name:g.chat.endsWith('@g.us')?(chatNames.get(g.chat)||'Group'):nameOf(g.chat),group:g.chat.endsWith('@g.us'),newMessages:g.messages.length,
+        latestAt:briefMessage(g.messages[0],{zone,nameOf}).time,
+        messages:g.messages.slice(0,a.perChat).reverse().map(m=>briefMessage(m,{zone,nameOf,textLimit:a.textLimit})),
+      }));
+      if(a.remember&&!a.since)s.kv('digest:last-check',now);
+      const iso=t=>new Date(t*1000).toISOString();
+      return {since:iso(start),until:iso(now),timeZone:zone,totalMessages:found.length,totalChats:groups.size,...(groups.size>a.maxChats?{moreChats:groups.size-a.maxChats}:{}),chats,
+        ...(found.length?{}:{note:'Nothing new from other people since '+iso(start)+'.'})};
     });
     add('wait_updates','Read live messages, edits, receipts, reactions and other events after a cursor. Save the returned cursor for the next call. This does not wake or autonomously run the AI.',{after:z.number().int().min(0).default(0),chat:chat.optional(),timeoutSeconds:z.number().min(0).max(25).default(0),limit},a=>this.wait(a));
     add('send_message','Send a text message or reply. Resolve the recipient first. Submitted is not delivery confirmation; use message_info with the returned chat and ID for known receipts. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code'),linkPreview:z.boolean().default(true).describe('Show a preview card (title, description, picture) under the first link, like the WhatsApp app does')},async a=>{

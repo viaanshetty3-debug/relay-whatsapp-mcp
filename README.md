@@ -1,12 +1,12 @@
 # Relay
 
-**Your WhatsApp, as 63 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
+**Your WhatsApp, as 64 MCP tools for Claude and ChatGPT: self-hosted, failover-ready, and free to run.**
 
 [![CI](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js ≥ 22.13](https://img.shields.io/badge/node-%E2%89%A5%2022.13-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#auto-start-on-login)
-[![MCP tools](https://img.shields.io/badge/MCP%20tools-63-8A2BE2.svg)](#tool-reference)
+[![MCP tools](https://img.shields.io/badge/MCP%20tools-64-8A2BE2.svg)](#tool-reference)
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
 
@@ -23,6 +23,7 @@
 
 **Ask your AI things like:**
 - *"What did I miss in the family group today? Summarise it in three lines."*
+- *"What did I miss since this morning?"* (`inbox_digest`)
 - *"Find the address Sam sent me last month."*
 - *"What did Raj say in the class group this week?"*
 - *"Transcribe the voice note from Priya and draft a reply. Don't send it yet."*
@@ -110,7 +111,7 @@ You don't need the hosted part: a single bridge with Claude Desktop or Claude Co
 
 ## Why Relay
 
-### 63 WhatsApp tools, not just "send a message"
+### 64 WhatsApp tools, not just "send a message"
 Read and search history, follow live events with a durable cursor, download and **analyse attachments up to 500 MB** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
 
 ### Failover in about 4–6 seconds, never sending twice
@@ -320,7 +321,8 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `list_chats` | 🟢 | Chats with names, unread counts, previews and exact chat IDs (JIDs) |
 | `list_contacts` | 🟢 | Search synced contacts and permitted direct chats by name, phone number, or WhatsApp ID |
 | `get_messages` | 🟢 | Read messages newest first, with pagination; `sender` for one person's messages in a group; `around` for the conversation around one message. Compact by default with readable delivery status; use `raw: true` for expanded, sanitized metadata. Never sends read receipts |
-| `search_messages` | 🟢 | Text search across one chat or every permitted chat, ignoring case and accents; `context` adds the messages just before and after each hit; `sender` narrows it to one person |
+| `search_messages` | 🟢 | Text search across one chat or every permitted chat, ignoring case and accents; `match: all` finds every word in any order, `match: any` ranks past conversations on a topic; `context` adds the messages just before and after each hit; `sender` narrows it to one person |
+| `inbox_digest` | 🟢 | What came in since the last check, grouped by chat with counts and the latest messages; remembers where it stopped |
 | `wait_updates` | 🟢 | Live messages, edits, receipts, reactions and presence after a durable cursor |
 | `export_chat` | 🟢 | Export a page of history as JSON or plain text |
 | **Sending and changing messages** | | |
@@ -486,7 +488,7 @@ Before release, the full path (a Claude-style MCP client → Cloudflare doorway 
 | Check | Result |
 | --- | --- |
 | Wrong `x-api-key` | rejected (401) |
-| `initialize`, `tools/list` | 63 tools |
+| `initialize`, `tools/list` | 64 tools |
 | Tool call round trip (`status`, `list_chats`, `send_message`, `search_messages`) | ~0.4–0.8 s each |
 | Same `send_message` `requestId` sent twice | one message |
 | Primary frozen (like a closed laptop lid) | standby took over after **4.0 s** and **5.3 s** in two runs; a request already claimed by the frozen primary was handed over and answered in 5.8 s |

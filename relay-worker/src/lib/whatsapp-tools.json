@@ -295,6 +295,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 65000
+        },
+        "match": {
+          "default": "phrase",
+          "description": "phrase: the exact text (default). all: every word, in any order (\"pickup cafe\" finds \"café pickup at 6\"). any: any of the words, best matches first, for finding past conversations on a topic.",
+          "type": "string",
+          "enum": [
+            "phrase",
+            "all",
+            "any"
+          ]
         }
       },
       "required": [
@@ -3006,6 +3016,69 @@
         "chat",
         "id"
       ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "inbox_digest",
+    "description": "What came in since the last check: new messages from other people in the chats you allow, grouped by chat (busiest first) with counts and the latest few in brief form. Reading does not send read receipts. By default it starts where the previous digest ended and remembers this check; pass since to choose the start instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "description": "ISO 8601 date or time to start from, like 2026-12-20T08:00:00+08:00. Default: the previous digest, or the last 24 hours the first time.",
+          "type": "string",
+          "maxLength": 40
+        },
+        "perChat": {
+          "default": 5,
+          "description": "Latest messages to show per chat",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "maxChats": {
+          "default": 30,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "includeGroups": {
+          "default": true,
+          "type": "boolean"
+        },
+        "remember": {
+          "default": true,
+          "description": "Remember this check, so the next digest starts here",
+          "type": "boolean"
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "textLimit": {
+          "default": 300,
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 2000
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
