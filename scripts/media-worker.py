@@ -82,6 +82,18 @@ def summarize(text,prompt=None):
     if 'thinking' in request('/api/show',{'model':model}).get('capabilities',[]):body['think']=False
     return request('/api/chat',body,timeout=3600)['message']['content'],model
 
+def pdf_pages(req,total,result,limit):
+    """Zero-based page indexes from pageList (pages "1-3") or pageStart/pageCount; pages past the end are skipped."""
+    result['pageCount']=total
+    if req.get('pageList'):
+        wanted=[n for n in req['pageList'] if 1<=n<=total][:limit]
+        skipped=[n for n in req['pageList'] if n>total]
+        if skipped:result['warnings'].append('This PDF has %d pages, so page %s %s skipped.'%(total,', '.join(map(str,skipped[:5]))+(' and more' if len(skipped)>5 else ''),'was' if len(skipped)==1 else 'were'))
+    else:
+        start=req.get('pageStart',1);wanted=list(range(start,min(total,start+req.get('pageCount',10)-1)+1))
+    if not wanted:raise RuntimeError('This PDF has %d page%s; choose pages from 1 to %d.'%(total,'' if total==1 else 's',total))
+    return [n-1 for n in wanted]
+
 def process(req):
     if req.get('mode')=='summarize':
         # Transcribe / extract / describe first (as "auto" would), then summarize that text locally.
@@ -99,17 +111,34 @@ def process(req):
     if mime.startswith('audio/') and mode not in ('transcribe','analyze'):raise RuntimeError('Audio attachments support transcribe or analyze mode')
     if mime.startswith('video/') and mode not in ('transcribe','analyze','frames'):raise RuntimeError('Video attachments support transcribe, analyze or frames mode')
     result={'mode':mode,'source':'local','warnings':[],'text':''}
+    if mode=='pages':
+        if mime!='application/pdf':raise RuntimeError('pages mode works on PDF files. Use analyze or ocr for images, frames for video.')
+        from pypdf import PdfReader
+        import pypdfium2 as pdfium
+        reader=PdfReader(str(path));chosen=pdf_pages(req,len(reader.pages),result,10)
+        document=pdfium.PdfDocument(str(path));frames=[];texts=[]
+        try:
+            for i in chosen:
+                page=document[i]
+                try:
+                    width,height=page.get_size();bitmap=page.render(scale=min(2,req.get('maxPixels',1600)/max(width,height)))
+                    image=work/('page-%d.jpg'%(i+1));bitmap.to_pil().convert('RGB').save(image,format='JPEG',quality=80);bitmap.close()
+                    frames.append({'page':i+1,'base64':base64.b64encode(image.read_bytes()).decode()})
+                finally:page.close()
+                texts.append('[Page %d]\n%s'%(i+1,reader.pages[i].extract_text() or '(no text layer: read it from the picture)'))
+        finally:document.close()
+        result.update(frames=frames,text='\n\n'.join(texts),pages=[i+1 for i in chosen])
+        return result
     if mode=='extract':
         if mime=='application/pdf':
             from pypdf import PdfReader
-            reader=PdfReader(str(path));start=req.get('pageStart',1)-1;end=min(len(reader.pages),start+req.get('pageCount',10));result['pageCount']=len(reader.pages)
-            result['text']='\n\n'.join('[Page %d]\n%s'%(i+1,reader.pages[i].extract_text() or '') for i in range(start,end))
-            if start>=len(reader.pages):raise RuntimeError('pageStart is past the end of the document')
-            if not any(reader.pages[i].extract_text() for i in range(start,end)):
+            reader=PdfReader(str(path));chosen=pdf_pages(req,len(reader.pages),result,50)
+            result['text']='\n\n'.join('[Page %d]\n%s'%(i+1,reader.pages[i].extract_text() or '') for i in chosen)
+            if not any(reader.pages[i].extract_text() for i in chosen):
                 import pypdfium2 as pdfium
                 document=pdfium.PdfDocument(str(path));pages=[]
                 try:
-                    for i in range(start,end):
+                    for i in chosen:
                         page=document[i]
                         try:
                             width,height=page.get_size();bitmap=page.render(scale=min(2,1500/max(width,height)))
