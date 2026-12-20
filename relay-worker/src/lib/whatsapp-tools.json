@@ -1727,7 +1727,7 @@
   },
   {
     "name": "get_group",
-    "description": "Read group subject, description, participants and roles.",
+    "description": "Read group details. Set includeJoinRequests for a bounded, admin-only review of pending requests; does not modify membership.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1742,6 +1742,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "includeJoinRequests": {
+          "default": false,
+          "description": "Review pending join requests, administrators only; does not change membership",
+          "type": "boolean"
         }
       },
       "required": [

@@ -364,7 +364,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `add_to_group` | 🟡 | Add people to a group you administer |
 | `list_starred` | 🟢 | Starred messages, in one chat or all chats |
 | `list_links` | 🟢 | Links shared in a chat |
-| `get_group` | 🟢 | Group subject, description, participants and roles |
+| `get_group` | 🟢 | Group subject, description, participants and roles; set `includeJoinRequests: true` to review pending requests as an admin, without changing membership |
 | `update_group` | 🔴 | Change a group's subject or description |
 | `set_presence` | 🟡 | Online/offline, typing or recording indicators |
 | `subscribe_presence` | 🟢 | Receive a chat's typing and presence events through `wait_updates` |

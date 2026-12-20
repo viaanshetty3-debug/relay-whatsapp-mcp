@@ -362,7 +362,31 @@ export class Bridge {
       const sent=a.message?await w.send(a.chat,{text:a.message}):undefined;
       return {chat:a.chat,callId:call.id,status:'declined',...(sent?{messageId:sent.id}:{})};
     },{write:true});
-    add('get_group','Read group subject, description, participants and roles.',{chat},a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');return w.connected().groupMetadata(a.chat);});
+    add('get_group','Read group subject, description, participants and roles. Set includeJoinRequests to review pending requests for a group the connected profile administers. It never approves or denies them.',{chat,includeJoinRequests:z.boolean().default(false).describe('Review pending join requests, administrators only; does not change membership')},async a=>{
+      if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');
+      const sock=w.connected(),metadata=await sock.groupMetadata(a.chat);
+      if(!a.includeJoinRequests)return metadata;
+      const bare=value=>typeof value==='string'&&/^\d+(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(value)?value.replace(/:\d+@/,'@'):null;
+      const own=new Set([sock.user?.id,sock.user?.lid].map(bare).filter(Boolean));
+      const admin=metadata?.id===a.chat&&metadata.participants?.some(p=>
+        (p.admin==='admin'||p.admin==='superadmin'||p.isAdmin===true||p.isSuperAdmin===true) &&
+        [p.id,p.lid,p.phoneNumber].some(value=>own.has(bare(value))));
+      if(!admin)throw new Error('Only a verified group admin can review pending join requests');
+      if(typeof sock.groupRequestParticipantsList!=='function')throw new Error('Join-request review is unavailable on this connection');
+      this.check(a.chat);
+      const pending=await sock.groupRequestParticipantsList(a.chat);
+      this.check(a.chat);
+      if(!Array.isArray(pending))throw new Error('WhatsApp did not return a join-request list');
+      const ids=new Set();let partial=false;
+      for(const row of pending){
+        const person=bare(row?.jid);
+        if(!person){partial=true;continue;}
+        if(ids.has(person))continue;
+        if(ids.size===100){partial=true;continue;}
+        ids.add(person);
+      }
+      return {...metadata,joinRequests:{requests:[...ids].map(id=>({id})),partial}};
+    });
     add('update_group','Update a group subject or description. Requires suitable WhatsApp permissions.',{chat,subject:z.string().min(1).max(100).optional(),description:z.string().max(2048).optional()},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');if(!a.subject&&a.description===undefined)throw new Error('Provide subject or description');if(a.subject)await w.connected().groupUpdateSubject(a.chat,a.subject);if(a.description!==undefined)await w.connected().groupUpdateDescription(a.chat,a.description);return {status:'submitted'};},{write:true,destructive:true});
     add('set_chat_settings','Archive/unarchive or mute/unmute a chat. The archive action needs a synced last message.',{chat,archived:z.boolean().optional(),muted:z.boolean().optional()},async a=>{
       const socket=w.connected();
