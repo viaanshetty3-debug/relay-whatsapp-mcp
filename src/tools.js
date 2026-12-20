@@ -32,6 +32,29 @@ function compactMessage(message) {
   ]);
 }
 const directChatId=/^[\w.+:-]+@(s\.whatsapp\.net|lid)$/;
+// Brief message results: who, when (in a chosen time zone), what, and the id to act on. Much smaller than compact.
+export const MESSAGE_FORMATS=['brief','compact','full'];
+export function timeZoneName(zone) {
+  try{return new Intl.DateTimeFormat('en-US',{timeZone:zone||undefined}).resolvedOptions().timeZone;}
+  catch{throw new Error('Unknown time zone '+zone+'. Use a name like Asia/Singapore or Europe/London.');}
+}
+export function localTime(seconds,zone) {
+  if(!Number.isFinite(seconds))return undefined;
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(seconds*1000)).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+' '+p.hour+':'+p.minute;
+}
+const clock=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+function mediaLabel(media) {
+  if(!media)return undefined;
+  const kind=media.voiceNote?'voice note':{image:'photo',audio:'audio',video:'video',document:'document',sticker:'sticker'}[media.kind]||media.kind||'attachment';
+  return [kind,media.filename,media.durationSeconds?clock(media.durationSeconds):undefined].filter(Boolean).join(' ');
+}
+export function briefMessage(message,{zone,nameOf,textLimit=500,withChat=false}) {
+  const m=clean(message),media=mediaLabel(m.media);
+  let text=m.deleted?'(deleted)':m.text||m.transcript||'';
+  if(textLimit&&text.length>textLimit)text=text.slice(0,textLimit)+'… ('+(text.length-textLimit)+' more characters)';
+  return Object.fromEntries(Object.entries({id:m.id,chat:withChat?m.chat:undefined,name:m.fromMe?'You':m.sender||!String(m.chat).endsWith('@g.us')?nameOf(m.sender||m.chat,m.pushName):m.pushName||'Someone in the group',time:localTime(m.timestamp,zone),text:text||undefined,media:media?(m.transcript&&!m.text?media+', transcribed':media):undefined}).filter(([,v])=>v!==undefined));
+}
 
 const packageVersion=(()=>{try{return JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version;}catch{return '0.0.0';}})();
 // Pages through the database (500 rows at a time, filtered in SQL) until `offset+limit` rows pass the extra check, instead of loading everything.
@@ -142,18 +165,29 @@ export class Bridge {
     // Messages just before and after a hit, so the AI sees the conversation, not a lone line.
     const readableStatus=m=>{const {status,...rest}=clean(m);const label=messageDeliveryStatus(status);return label?{...rest,status:label}:rest;};
     const withContext=(m,n)=>{if(!n)return readableStatus(m);const c=s.around(m.chat,m.id,n,n);return {...readableStatus(m),context:c?{before:c.before.map(readableStatus),after:c.after.map(readableStatus)}:{before:[],after:[]}};};
-    add('get_messages','Read compact synced messages, newest first. Reading does not send read receipts. Use raw:true for the full sanitized public message fields. Paginate using offset or before. Pass around (a message id) to read the conversation around one message instead, oldest first.',{...filters,around:id.optional().describe('A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)'),raw:z.boolean().default(false).describe('Include the legacy public fields, such as message keys and per-recipient receipts. Never includes the stored WhatsApp payload.')},a=>{
-      const project=a.raw?clean:compactMessage;
-      if(a.around){const half=Math.max(1,Math.floor(Math.min(a.limit,100)/2));const c=s.around(a.chat,a.around,half,half);if(!c)throw new Error('Message not found in synced history');return [...c.before,c.message,...c.after].map(project);}
-      return s.messages(withSender(a)).map(project);
+    // Saved contact name, else the WhatsApp name they gave, else their number.
+    const nameLookup=()=>{const contacts=new Map(s.list('contacts').map(c=>[c.id,c]));return (id,pushName)=>{const c=contacts.get(id);return c?.name||pushName||c?.notify||c?.verifiedName||(/@s\.whatsapp\.net$/.test(id||'')?'+'+id.split('@')[0]:id);};};
+    const formatOf=(a,fallback)=>a.raw?'full':a.format||(MESSAGE_FORMATS.includes(process.env.RELAY_MESSAGE_FORMAT)?process.env.RELAY_MESSAGE_FORMAT:fallback);
+    const brief=(a,list,{withChat=false,context}={})=>{
+      const zone=timeZoneName(a.timeZone||process.env.RELAY_TIME_ZONE),nameOf=nameLookup(),one=m=>briefMessage(m,{zone,nameOf,textLimit:a.textLimit,withChat});
+      return {timeZone:zone,messages:list.map(m=>{if(!context)return one(m);const c=s.around(m.chat,m.id,context,context);return {...one(m),before:(c?.before||[]).map(one),after:(c?.after||[]).map(one)};})};
+    };
+    const formatOptions={format:z.enum(MESSAGE_FORMATS).optional().describe('brief: only id, name, local time, text and a media label, the smallest. compact: more fields. full: every public field.'),timeZone:z.string().max(64).optional().describe('Time zone for brief times, like Asia/Singapore. Default: RELAY_TIME_ZONE or this computer\'s zone.'),textLimit:z.number().int().min(0).max(65000).default(500).describe('brief only: cut longer texts to this many characters (0 = never cut)')};
+    add('get_messages','Read compact synced messages, newest first. Reading does not send read receipts. Use format:"brief" for the smallest results (id, name, local time, text, media label), or raw:true for the full sanitized public message fields. Paginate using offset or before. Pass around (a message id) to read the conversation around one message instead, oldest first.',{...filters,around:id.optional().describe('A message id in this chat: return the messages just before and after it, oldest first (limit is split between before and after)'),raw:z.boolean().default(false).describe('Include the legacy public fields, such as message keys and per-recipient receipts. Never includes the stored WhatsApp payload.'),...formatOptions},a=>{
+      const format=formatOf(a,'compact'),project=format==='full'?clean:compactMessage;
+      let list;
+      if(a.around){const half=Math.max(1,Math.floor(Math.min(a.limit,100)/2));const c=s.around(a.chat,a.around,half,half);if(!c)throw new Error('Message not found in synced history');list=[...c.before,c.message,...c.after];}
+      else list=s.messages(withSender(a));
+      return format==='brief'?brief(a,list):list.map(project);
     });
-    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)')},a=>{
-      a=withSender(a);
-      if(a.chat || !this.config.allowed.size)return s.messages(a).map(m=>withContext(m,a.context));
+    add('search_messages','Search synced message text, ignoring case and accents ("jose" finds "José"). A chat ID is optional; all permitted chats are searched. Set context to also get the messages just before and after each hit. Use format:"brief" or "compact" for smaller results.',{...filters,chat:chat.optional(),query:z.string().max(65000),context:z.number().int().min(0).max(10).default(0).describe('How many messages before and after each hit to include (0-10)'),...formatOptions},a=>{
+      a=withSender(a);const format=formatOf(a,'full');
+      const shape=list=>format==='brief'?brief(a,list,{withChat:!a.chat,context:a.context}):list.map(m=>format==='compact'?(a.context?{...compactMessage(m),context:withContext(m,a.context).context}:compactMessage(m)):withContext(m,a.context));
+      if(a.chat || !this.config.allowed.size)return shape(s.messages(a));
       // SQL pages are filtered before applying the requested result offset.
       let scan=0;const found=[];
       while(found.length<a.offset+a.limit){const page=s.messages({...a,limit:500,offset:scan});if(!page.length)break;found.push(...page.filter(m=>this.permitted(m.chat)));scan+=page.length;}
-      return found.slice(a.offset,a.offset+a.limit).map(m=>withContext(m,a.context));
+      return shape(found.slice(a.offset,a.offset+a.limit));
     });
     add('wait_updates','Read live messages, edits, receipts, reactions and other events after a cursor. Save the returned cursor for the next call. This does not wake or autonomously run the AI.',{after:z.number().int().min(0).default(0),chat:chat.optional(),timeoutSeconds:z.number().min(0).max(25).default(0),limit},a=>this.wait(a));
     add('send_message','Send a text message or reply. Resolve the recipient first. Submitted is not delivery confirmation; use message_info with the returned chat and ID for known receipts. requestId prevents duplicate sends on retries; reuse the same ID for the same operation. In groups, mentions tags people (they get notified); write @ and their number in the text where the tag should appear, or it is added at the start.',{chat,text,replyTo:id.optional(),requestId:id.optional(),mentions:z.array(chat).max(50).optional().describe('People to @-mention: JIDs or phone numbers with country code'),linkPreview:z.boolean().default(true).describe('Show a preview card (title, description, picture) under the first link, like the WhatsApp app does')},async a=>{
@@ -284,7 +318,7 @@ export class Bridge {
     },{write:true,destructive:true});
     add('create_group','Create a new WhatsApp group with a name and one or more people.',{subject:z.string().min(1).max(100),participants:z.array(chat).min(1).max(256)},async a=>{const list=people(a.participants);const g=await w.connected().groupCreate(a.subject,list);return {id:g?.id,subject:g?.subject||a.subject,participants:(g?.participants||list).length};},{write:true});
     add('add_to_group','Add one or more people to a group you administer.',{chat,participants:z.array(chat).min(1).max(256)},async a=>{if(!a.chat.endsWith('@g.us'))throw new Error('Select a group chat');const list=people(a.participants);const r=await w.connected().groupParticipantsUpdate(a.chat,list,'add');return {group:a.chat,results:(r||[]).map(x=>({participant:x.jid||x.id,status:x.status}))};},{write:true});
-    add('list_starred','List starred messages, newest first, in one chat or across all permitted chats.',{chat:chat.optional(),limit,offset},a=>pagedPermitted(s,{chat:a.chat,starred:true,notDeleted:true},a,m=>this.permitted(m.chat)).map(clean));
+    add('list_starred','List starred messages, newest first, in one chat or across all permitted chats. Use format:"brief" or "compact" for smaller results.',{chat:chat.optional(),limit,offset,...formatOptions},a=>{const list=pagedPermitted(s,{chat:a.chat,starred:true,notDeleted:true},a,m=>this.permitted(m.chat)),format=formatOf(a,'full');return format==='brief'?brief(a,list,{withChat:!a.chat}):list.map(format==='compact'?compactMessage:clean);});
     add('list_links','List links (web addresses) shared in a chat, newest first, like WhatsApp\'s "Links" tab.',{chat,limit,offset},a=>{const out=[],want=a.offset+a.limit;for(let at=0;out.length<want;at+=500){const page=s.messages({chat:a.chat,query:'http',notDeleted:true,limit:500,offset:at});for(const m of page)for(const url of String(m.text||'').match(/https?:\/\/[^\s<>"')]+/g)||[])out.push({url,messageId:m.id,timestamp:m.timestamp,fromMe:!!m.fromMe});if(page.length<500)break;}return out.slice(a.offset,want);});
     // Voice: Relay is a linked device, so it cannot place or answer WhatsApp calls (no call audio). It can read
     // and write voice notes instead, and see and decline calls.
