@@ -17,7 +17,7 @@
 - Dashboard: "Load older messages" waits for older messages to arrive and stops if you switch chats.
 
 ### Changed
-- The daily Baileys job no longer crosses from 1.19.x to 1.20.0 on its own.
+- The daily Baileys job refuses to release when Relay's own version isn't a plain x.y.z number. Minor bumps have no ceiling, so automatic releases continue past 1.19.x.
 - README says plainly that automatic Baileys releases add no features.
 - 1.15.0 also included the demo-first quickstart (#10), clickable toasts (#11), a header that fits narrow screens (#12), README fixes (#14) and the Try Relay demo page (#15).
 

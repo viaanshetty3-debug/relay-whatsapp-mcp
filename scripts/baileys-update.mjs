@@ -8,9 +8,8 @@
 // "update" is true only when npm's `latest` Baileys is newer than the pinned one. "major" is true when
 // the major version changes (for example 7 → 8): the workflow then opens an issue instead of releasing.
 //
-// Release guard: automatic releases stop at the 1.19.x line, the last 1.x line before 2.0.0. From 1.19.x the
-// next minor bump would be 1.20.0, so `check` reports "blocked": true and `apply` refuses; a person decides
-// what 2.0.0 is and releases it by hand.
+// Release guard: an automatic release needs Relay's own version to be a plain x.y.z number. Minor bumps have
+// no ceiling (1.19.x becomes 1.20.0 and so on); AUTO_RELEASE_CEILING can set one per major if that is wanted.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
@@ -42,8 +41,8 @@ export function compare(a, b) {
 
 export const nextMinor = version => { const [major, minor] = version.split('.').map(Number); return `${major}.${minor + 1}.0`; };
 
-// The last minor line automatic releases may reach on each major. Majors not listed are not limited.
-export const AUTO_RELEASE_CEILING = { 1: 19 };
+// The last minor line automatic releases may reach on each major. Majors not listed are not limited; none are.
+export const AUTO_RELEASE_CEILING = {};
 
 // Says whether an automatic minor bump from Relay `current` may be released, and why not.
 export function releaseGuard(current, { ceiling = AUTO_RELEASE_CEILING } = {}) {
