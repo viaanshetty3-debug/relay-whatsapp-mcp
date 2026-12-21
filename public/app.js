@@ -101,7 +101,7 @@ $('#profile-remove').addEventListener('click',async()=>{
 async function openWorkspace(){
   if(addingAccount){addingAccount=false;resetWorkspace();}$('#auth-back').hidden=true;
   await loadState();if(token)sessionStorage.setItem('relay-token',token);if(afterLogin())return;$('#login').hidden=true;$('#workspace').hidden=false;
-  await refreshChats();renderIntegrations();renderToolCatalog();startEvents();
+  await refreshChats();renderIntegrations();renderToolCatalog();startEvents();renderChatGPT().catch(()=>{});
   paintAccounts().catch(()=>{});renderSync().catch(()=>{});
 }
 // ----- several accounts on this computer -----
@@ -659,7 +659,7 @@ $('#global-search').onclick=guarded(async()=>{
   $('#close-search').onclick=()=>{$('#search-results').hidden=true;$('#messages').hidden=false;if(!selected)$('#view-inbox').classList.remove('chat-open');};
 });
 $('#search-results').addEventListener('click',guarded(async e=>{const hit=e.target.closest('[data-chat]');if(hit)await selectChat(hit.dataset.chat);}));
-function showView(next){view=next;$$('.view').forEach(v=>v.hidden=v.id!=='view-'+next);$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===next));$('#view-title').innerHTML=({inbox:'Your conversations',scheduled:'A little ahead',drafts:'Room for a thought',connections:'Better, connected',tools:'The possibilities'}[next] || 'Workspace')+'<span class="mint">.</span>';if(next==='scheduled')renderScheduled().catch(e=>toast(e.message));if(next==='drafts')renderDrafts().catch(e=>toast(e.message));if(next==='connections')renderClients().catch(e=>toast(e.message));}
+function showView(next){view=next;$$('.view').forEach(v=>v.hidden=v.id!=='view-'+next);$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===next));$('#view-title').innerHTML=({inbox:'Your conversations',scheduled:'A little ahead',drafts:'Room for a thought',connections:'Better, connected',tools:'The possibilities'}[next] || 'Workspace')+'<span class="mint">.</span>';if(next==='scheduled')renderScheduled().catch(e=>toast(e.message));if(next==='drafts')renderDrafts().catch(e=>toast(e.message));if(next==='connections'){renderClients().catch(e=>toast(e.message));renderChatGPT().catch(e=>toast(e.message));}}
 $$('[data-view]').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 async function renderScheduled(){
   const jobs=await tool('list_scheduled');$('#scheduled-list').innerHTML=jobs.length?jobs.map(j=>`<article class="list-card"><div><h3>${escape(name(j.chat))}</h3><p>${escape(j.text)}</p><small>${new Date(j.due).toLocaleString()} · ${escape(j.status)}${j.error?' · '+escape(j.error):''}</small></div>${j.status==='pending'?`<button class="quiet danger" data-cancel="${escape(j.id)}">Cancel</button>`:''}</article>`).join(''):'<div class="blank-state">No scheduled messages. Write one in a conversation and select Schedule.</div>';
@@ -693,6 +693,31 @@ async function addLocalApp(app){
   else if(app==='cursor')out.textContent=r.changed?`Added. Cursor picks it up within a few seconds (or reopen it), then ask the agent about your WhatsApp.${r.backup?' Your previous Cursor MCP settings were saved next to the file.':''}`:'Cursor is already set up.';
   else out.textContent=!r.installed?'Claude Code isn’t installed on this computer.':r.added?'Added to Claude Code. Start claude and ask about your WhatsApp.':'Claude Code reported a problem: '+(r.error||'unknown');
 }
+// ----- Connect ChatGPT (chatgpt.js on the server) -----
+let chatgptState=null,chatgptSeen=new Set();
+async function renderChatGPT(){
+  const s=chatgptState=await api('/api/chatgpt');$('#chatgpt-card').hidden=!s.available;if(!s.available)return;
+  const t=s.tunnel,busy=s.enabled&&!s.url&&(!t||['starting','installing'].includes(t.state));
+  $('#chatgpt-off').hidden=s.enabled&&!(t?.state==='error');$('#chatgpt-busy').hidden=!busy;$('#chatgpt-live').hidden=!s.url;
+  $('#chatgpt-busy-text').textContent=t?.state==='installing'?'Downloading Cloudflare’s tunnel program…':'Getting your public address…';
+  $('#chatgpt-door-target').textContent=s.doorTarget;
+  if(s.url){$('#chatgpt-url').textContent=s.mcpUrl;$('#chatgpt-note').textContent=s.mode==='tunnel'?'This free address changes when Relay or your computer restarts. If ChatGPT stops reaching WhatsApp, come back here and update the connector with the new address.':'Using your own address. Make sure it forwards to '+$('#chatgpt-door-target').textContent+'.';}
+  const error=t?.state==='error'?t.error:null;$('#chatgpt-error').hidden=!error;$('#chatgpt-error').textContent=error||'';
+  $('#chatgpt-pending').innerHTML=s.pending.map(p=>`<div class="list-card"><div><strong>${escape(p.client)} wants to connect</strong><p>Code <strong class="code-match">${escape(p.code)}</strong>. Approve only if ChatGPT shows the same code.</p></div><div class="local-apps"><button data-chatgpt-approve="${escape(p.id)}">Approve</button><button class="quiet danger" data-chatgpt-deny="${escape(p.id)}">Deny</button></div></div>`).join('');
+  const fresh=s.pending.filter(p=>!chatgptSeen.has(p.id));fresh.forEach(p=>chatgptSeen.add(p.id));
+  if(fresh.length&&view!=='connections')toast('ChatGPT is asking to connect. Open Connections to approve it.');
+}
+$('#chatgpt-on').onclick=guarded(async()=>{$('#chatgpt-off').hidden=true;$('#chatgpt-busy').hidden=false;$('#chatgpt-busy-text').textContent='Getting your public address… (up to a minute the first time)';await api('/api/chatgpt/on',{mode:'tunnel'});await renderChatGPT();});
+$('#chatgpt-custom-form').onsubmit=guarded(async()=>{await api('/api/chatgpt/on',{mode:'custom',customUrl:$('#chatgpt-custom-url').value});await renderChatGPT();});
+$('#chatgpt-off-button').onclick=guarded(async()=>{if(!confirm('Turn off ChatGPT access? ChatGPT will stop reaching your WhatsApp until you turn it on again.'))return;await api('/api/chatgpt/off',{});await renderChatGPT();toast('ChatGPT access is off');});
+$('#chatgpt-copy').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#chatgpt-url').textContent);toast('Address copied. Paste it into ChatGPT.');});
+$('#chatgpt-pending').addEventListener('click',guarded(async e=>{
+  const yes=e.target.closest('[data-chatgpt-approve]'),no=e.target.closest('[data-chatgpt-deny]');
+  if(yes){await api('/api/chatgpt/approve/'+encodeURIComponent(yes.dataset.chatgptApprove),{});toast('Approved. ChatGPT can now use your WhatsApp.');await renderClients().catch(()=>{});}
+  if(no){await api('/api/chatgpt/deny/'+encodeURIComponent(no.dataset.chatgptDeny),{});toast('Denied');}
+  await renderChatGPT();
+}));
+setInterval(()=>{if(state&&!document.hidden&&(chatgptState?.enabled||view==='connections'))renderChatGPT().catch(()=>{});},4000);
 $('#add-claude-desktop').onclick=guarded(()=>addLocalApp('claude-desktop'));
 $('#add-claude-code').onclick=guarded(()=>addLocalApp('claude-code'));
 $('#add-cursor').onclick=guarded(()=>addLocalApp('cursor'));

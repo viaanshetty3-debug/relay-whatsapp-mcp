@@ -279,7 +279,20 @@ If Cursor shows the server as failing with "npx: command not found" or "spawn np
 
 ### Connect ChatGPT
 
-ChatGPT runs on OpenAI's servers, so it can't reach a Relay that only runs on your computer, and its custom connectors can't send the relay's client key. It connects to the bridge itself, over HTTPS, and signs in with OAuth (built into the bridge).
+**From the dashboard (no server needed):** open **Connections → ChatGPT** and click **Turn on ChatGPT access**.
+
+1. Relay opens a separate, locked-down door for ChatGPT on a free Cloudflare address (a [quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)). The first time, it downloads Cloudflare's official `cloudflared` from Cloudflare's GitHub releases (on macOS it checks Cloudflare's code signature first). No Cloudflare account is needed.
+2. Copy the address it shows (ending in `/mcp`).
+3. In ChatGPT: **Settings → Apps & Connectors → Advanced settings**, turn on **Developer mode**, then **Create**. Name it *Relay*, paste the address and choose **OAuth**. (You need a ChatGPT plan that allows custom connectors, and menu names change from time to time.)
+4. ChatGPT opens a page with a code. In Relay's dashboard, click **Approve** next to the same code.
+
+What the door can and can't do: it serves only OAuth and `/mcp`. The dashboard, sign-in and account creation are never reachable through it, and nobody types a password on the public page. ChatGPT gets access only after you approve it in your dashboard; revoke it any time under **Connected AI clients**, or click **Turn off**.
+
+The free address changes when Relay or your computer restarts. If ChatGPT stops reaching WhatsApp, open **Connections** and update the connector with the new address. For a permanent address, choose **Use my own https address instead** and point your own HTTPS address (ngrok, Tailscale Funnel or a server) at the door, `http://127.0.0.1:8788` by default (`CHATGPT_DOOR_PORT`).
+
+<details><summary>On a hosted bridge with its own domain</summary>
+
+If your bridge already runs on a server with its own domain, ChatGPT can connect to it directly over HTTPS and sign in with the bridge's built-in OAuth:
 
 **You need:** a ChatGPT plan that allows custom connectors (check ChatGPT's settings; the free plan currently doesn't), and Relay on a public `https://` address: a server with a domain, set up with [deploy/SELF-HOST.md](deploy/SELF-HOST.md).
 
@@ -290,6 +303,8 @@ ChatGPT runs on OpenAI's servers, so it can't reach a Relay that only runs on yo
 5. In a new chat, turn the Relay connector on and ask "List my recent WhatsApp chats".
 
 Menu names in ChatGPT change from time to time; if they differ, look for "connectors" or "apps" in its settings.
+
+</details>
 
 ### Free-tier budget
 

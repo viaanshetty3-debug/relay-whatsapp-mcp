@@ -33,3 +33,5 @@ label.check{display:flex;gap:8px;align-items:center;font-weight:500}label.check>
   .main:has(.inbox-grid:not([hidden])) { display:grid; height:100dvh; grid-template-rows:auto minmax(0,1fr); }
   .inbox-grid { height:auto; min-height:0; }
 }
+
+.chatgpt-steps{margin:12px 0;padding-left:20px;font-size:13px;line-height:1.55}.chatgpt-steps li{margin-bottom:6px}#chatgpt-pending .list-card{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}.code-match{font-family:ui-monospace,monospace;letter-spacing:.06em}#chatgpt-card pre{white-space:pre-wrap;word-break:break-all}
