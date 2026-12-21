@@ -52,6 +52,10 @@ Since 1.2.0 each data folder has its own random 256-bit key, and Relay encrypts 
 - **Claude doorway:** checks `x-api-key` in constant time, reaches a same-account relay through a private service binding, accepts only the `/mcp` path, forwards only MCP headers (no cookies or other credentials), and returns only MCP response headers.
 - **Setup:** keys come from `crypto.randomBytes(32)` and are written with mode `0600`. Answers that ask for keys are hidden as you type.
 
+## Connect ChatGPT (public door)
+
+Off by default. When you turn it on, Relay listens on a second port on 127.0.0.1 and a Cloudflare quick tunnel (or your own https address) forwards the internet to it. Through a tunnel every visitor appears to come from this computer, so the door is a separate server that never runs the dashboard: it answers only OAuth discovery, client registration, the approval wait page, tokens and `/mcp`, and only for its own public host name. Approval happens in your signed-in dashboard by matching a short code, never by typing a secret on the public page. Its tokens are bound to the door's address and are refused by the local `/mcp`; the owner token is refused by the door. Requests are rate-limited per visitor (Cloudflare's `CF-Connecting-IP`). The downloaded `cloudflared` comes only from Cloudflare's GitHub releases; on macOS it must carry Cloudflare's Developer ID signature (team 68WVV388M8) or it is deleted. Turning the feature off stops the tunnel and closes the port.
+
 ## Several accounts, and account sync
 
 - **Accounts on one computer are separated inside Relay, not from the computer's user.** Each account has its own folder, database, encryption key, owner token and sessions, and every dashboard, tool and MCP request is tied to exactly one account. This stops one account's sign-in or AI client from reaching another account. It does not protect accounts from someone who can already read your files as your operating-system user.

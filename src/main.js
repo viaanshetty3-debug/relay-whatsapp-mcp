@@ -31,6 +31,7 @@ const server=createServer((request,response)=>{
   app(request,response);
 });
 function connectSavedProfiles(){
+  app.locals.chatgpt.resume(); // ChatGPT access comes back on if it was on
   if(process.env.RELAY_RESUME_PROFILES){
     for(const [account,profile] of JSON.parse(process.env.RELAY_RESUME_PROFILES)){
       const wa=profiles.get(account)?.profiles.all().find(entry=>entry.id===profile)?.bridge.wa;
@@ -62,7 +63,7 @@ const timer=setInterval(()=>{
   tick=profiles.tick().catch(e=>console.error('Scheduler:',e.message)).finally(()=>{tick=null;});
 },1000);
 let closing=false;
-async function shutdown(){if(closing)return;closing=true;clearInterval(timer);await profiles.stop();server.close();server.closeAllConnections();store.close();process.exit(0);}
+async function shutdown(){if(closing)return;closing=true;clearInterval(timer);await app.locals.chatgpt.close().catch(()=>{});await profiles.stop();server.close();server.closeAllConnections();store.close();process.exit(0);}
 async function stopForUpdate(){
   if(draining || closing)return;
   const busy=activeRequests || tick || app.locals.updateBusy() || profiles.all().some(space=>

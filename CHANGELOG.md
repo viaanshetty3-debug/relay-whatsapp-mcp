@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 — 2026-12-21
+
+### Added
+- **Connect ChatGPT from the dashboard, with no server.** Connections → ChatGPT → **Turn on ChatGPT access** gives Relay a free public address (a Cloudflare quick tunnel, using Cloudflare's official `cloudflared`, downloaded on first use and signature-checked on macOS). Paste the address into ChatGPT's connector settings, and approve the request in your dashboard by matching a short code. Or use your own https address (ngrok, Tailscale Funnel, a server).
+- **A separate, locked-down door for ChatGPT** (`src/chatgpt-door.js`): it serves only OAuth and `/mcp`, on its own port (`CHATGPT_DOOR_PORT`, default dashboard port + 1). The dashboard, sign-in and account creation are never reachable through it, its tokens only work on the door (and stop working if the address changes), and the owner token is not accepted there. Off by default; the setting is remembered across restarts.
+
 ## 2.0.0 — 2026-12-21
 
 Relay 2.0: catch up on WhatsApp in one question, and find old conversations by topic. 64 tools, free and MIT.
