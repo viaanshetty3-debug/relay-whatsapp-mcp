@@ -85,11 +85,11 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   // ----- Connect ChatGPT: a separate locked-down door plus a public address (chatgpt.js) -----
   const chatgpt=app.locals.chatgpt=createChatGPT(config,spaces,chatgptOptions);
   const firstAccount=(q,r,next)=>q.space.id==='default'?next():r.status(403).json({error:'Only the first account on this computer can turn ChatGPT access on or off.'});
-  app.get('/api/chatgpt',(_q,r)=>r.json(chatgpt.status()));
-  app.post('/api/chatgpt/on',firstAccount,async(q,r)=>{await chatgpt.on({mode:q.body?.mode,customUrl:q.body?.customUrl});r.json(await chatgpt.ready(45000));});
+  app.get('/api/chatgpt',(q,r)=>r.json(chatgpt.status(q.space)));
+  app.post('/api/chatgpt/on',firstAccount,async(q,r)=>{await chatgpt.on({mode:q.body?.mode,customUrl:q.body?.customUrl});r.json({...await chatgpt.ready(45000),...{pending:chatgpt.status(q.space).pending}});});
   app.post('/api/chatgpt/off',firstAccount,async(_q,r)=>r.json(await chatgpt.off()));
-  app.post('/api/chatgpt/approve/:id',(q,r)=>r.json(chatgpt.approve(q.params.id,q.space)));
-  app.post('/api/chatgpt/deny/:id',(q,r)=>r.json(chatgpt.deny(q.params.id)));
+  app.post('/api/chatgpt/approve/:id',firstAccount,(q,r)=>r.json(chatgpt.approve(q.params.id,q.space)));
+  app.post('/api/chatgpt/deny/:id',firstAccount,(q,r)=>r.json(chatgpt.deny(q.params.id)));
   app.get('/api/profiles',(q,r)=>r.json(q.space.profiles.list()));
   app.post('/api/profiles',(q,r)=>r.status(201).json(q.space.profiles.create(q.body?.name)));
   app.post('/api/profiles/:id/rename',(q,r)=>r.json(q.space.profiles.rename(q.params.id,q.body?.name)));

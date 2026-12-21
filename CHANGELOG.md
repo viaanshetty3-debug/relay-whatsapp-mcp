@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (2.1.0)
+## 2.1.0 — 2026-12-21
 
 ### Added
 - **Connect ChatGPT from the dashboard, with no server.** Connections → ChatGPT → **Turn on ChatGPT access** gives Relay a free public address (a Cloudflare quick tunnel, using Cloudflare's official `cloudflared`, downloaded on first use and signature-checked on macOS). Paste the address into ChatGPT's connector settings, and approve the request in your dashboard by matching a short code. Or use your own https address (ngrok, Tailscale Funnel, a server).

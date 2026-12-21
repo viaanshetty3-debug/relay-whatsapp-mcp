@@ -38,9 +38,12 @@ export class ChatGPTDoor {
   constructor(spaces, { now = () => Date.now() } = {}) {
     this.spaces = spaces; this.now = now; this.base = null; this.pending = new Map(); this.codes = new Map(); this.rates = new Map();
     this.listeners = new Set();
+    // Registrations through the door stay in memory until you approve one, so strangers can't fill
+    // the bridge's saved client list. trustCloudflare: only a Cloudflare tunnel sets CF-Connecting-IP.
+    this.clients = new Map(); this.trustCloudflare = false; this.localHosts = new Set();
   }
   get resource() { return this.base ? this.base + '/mcp' : null; }
-  setBase(base) { this.base = base ? validPublicUrl(base) : null; this.pending.clear(); this.codes.clear(); this.emit(); }
+  setBase(base, { trustCloudflare = false } = {}) { this.base = base ? validPublicUrl(base) : null; this.trustCloudflare = trustCloudflare; this.pending.clear(); this.codes.clear(); this.emit(); }
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit() { for (const fn of this.listeners) try { fn(); } catch {} }
   sweep() {
@@ -50,6 +53,7 @@ export class ChatGPTDoor {
     for (const [k, v] of this.rates) if (v.reset < t) this.rates.delete(k);
   }
   registry() { return this.spaces.default.store.kv('oauth:clients') || {}; }
+  client(id) { return this.clients.get(id) || this.registry()[id] || null; }
 
   // ----- dashboard side (called from authenticated /api routes) -----
   list() {
@@ -59,6 +63,9 @@ export class ChatGPTDoor {
   approve(id, space) {
     this.sweep(); const p = this.pending.get(id);
     if (!p || p.status !== 'waiting') throw new Error('That request has expired. Start again in ChatGPT.');
+    // An approved client is saved with the bridge's other AI clients, so it shows in the dashboard and can be revoked.
+    const c = this.client(p.clientId);
+    if (c && !this.registry()[c.client_id]) { const all = this.registry(); all[c.client_id] = c; this.spaces.default.store.kv('oauth:clients', all); }
     const code = secret();
     this.codes.set(code, { clientId: p.clientId, redirect: p.redirect, challenge: p.challenge, space: space.id, expires: this.now() + 120000 });
     Object.assign(p, { status: 'approved', code }); this.emit();
@@ -96,10 +103,11 @@ export class ChatGPTDoor {
     app.use((q, r, next) => {
       r.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'", 'X-Frame-Options': 'DENY' });
       if (!this.base) return r.status(503).json({ error: 'ChatGPT access is turned off in Relay.' });
-      if (q.headers.host !== new URL(this.base).host) return r.status(403).json({ error: 'Invalid Host' });
+      if (q.headers.host !== new URL(this.base).host && !(!this.trustCloudflare && this.localHosts.has(q.headers.host))) return r.status(403).json({ error: 'Invalid Host' });
       // The tunnel gives every visitor the same socket address; Cloudflare tells us the real one.
       this.sweep();
-      const key = String(q.headers['cf-connecting-ip'] || q.socket.remoteAddress || 'unknown').slice(0, 64);
+      const key = q.visitor = String((this.trustCloudflare && q.headers['cf-connecting-ip']) || q.socket.remoteAddress || 'unknown').slice(0, 64);
+      if (this.rates.size > 10000) this.rates.clear();
       let entry = this.rates.get(key); if (!entry || entry.reset < this.now()) { entry = { count: 0, reset: this.now() + 60000 }; this.rates.set(key, entry); }
       if (++entry.count > 240) return r.status(429).json({ error: 'Too many requests. Retry in a minute.' });
       next();
@@ -111,18 +119,21 @@ export class ChatGPTDoor {
       const body = q.body;
       if (!Array.isArray(body?.redirect_uris) || !body.redirect_uris.length || body.redirect_uris.length > 10 || !body.redirect_uris.every(validRedirect)) return r.status(400).json({ error: 'invalid_redirect_uri' });
       if (body.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') return r.status(400).json({ error: 'invalid_client_metadata', error_description: 'Public clients with PKCE and token_endpoint_auth_method=none are supported' });
-      const store = this.spaces.default.store, all = this.registry();
-      if (Object.keys(all).length >= 200) return r.status(429).json({ error: 'registration_limit' });
+      if (this.clients.size >= 100) this.clients.delete(this.clients.keys().next().value); // oldest unapproved goes first
       const client = { client_id: secret(), client_name: String(body.client_name || 'ChatGPT').slice(0, 100), redirect_uris: body.redirect_uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] };
-      all[client.client_id] = client; store.kv('oauth:clients', all); r.status(201).json(client);
+      this.clients.set(client.client_id, client); r.status(201).json(client);
     });
     app.get('/oauth/authorize', (q, r) => {
-      const a = q.query, c = this.registry()[a.client_id];
+      const a = q.query, c = this.client(a.client_id);
       if (!c || !c.redirect_uris.includes(a.redirect_uri) || a.response_type !== 'code' || a.code_challenge_method !== 'S256' || !/^[\w-]{43}$/.test(a.code_challenge || '') || (a.resource && a.resource !== this.resource) || (a.scope && a.scope !== 'whatsapp'))
         return page(r, 400, 'Invalid request', '<h1>This request is not valid</h1><p class="muted">Start again from ChatGPT.</p>');
+      const waiting = [...this.pending.values()].filter(p => p.status === 'waiting');
+      // One waiting request per client (a retry replaces it) and at most 3 per visitor.
+      for (const p of waiting) if (p.clientId === c.client_id) this.pending.delete(p.id);
+      if (waiting.filter(p => p.visitor === q.visitor && p.clientId !== c.client_id).length >= 3) return page(r, 429, 'Busy', '<h1>Too many waiting requests</h1><p class="muted">Approve or deny the requests in your Relay dashboard, or wait 10 minutes.</p>');
       if ([...this.pending.values()].filter(p => p.status === 'waiting').length >= MAX_PENDING) return page(r, 429, 'Busy', '<h1>Too many waiting requests</h1><p class="muted">Approve or deny the requests in your Relay dashboard, or wait 10 minutes.</p>');
       const id = secret();
-      this.pending.set(id, { id, clientId: c.client_id, clientName: c.client_name, redirect: a.redirect_uri, challenge: a.code_challenge, state: typeof a.state === 'string' ? a.state.slice(0, 512) : undefined, match: matchCode(), status: 'waiting', expires: this.now() + PENDING_TTL });
+      this.pending.set(id, { id, visitor: q.visitor, clientId: c.client_id, clientName: c.client_name, redirect: a.redirect_uri, challenge: a.code_challenge, state: typeof a.state === 'string' ? a.state.slice(0, 512) : undefined, match: matchCode(), status: 'waiting', expires: this.now() + PENDING_TTL });
       this.emit();
       r.redirect(303, '/oauth/wait/' + id);
     });

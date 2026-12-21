@@ -69,7 +69,8 @@ export function mountOAuth(app,config,spaces,accounts) {
     }
     if(a.grant_type==='refresh_token') {
       const found=find(a.refresh_token || ''),t=found?.t;
-      if(!t || t.kind!=='refresh' || t.expires<Date.now() || t.clientId!==a.client_id)return r.status(400).json({error:'invalid_grant'});
+      // Tokens from the ChatGPT door (chatgpt-door.js) can't be traded here for dashboard tokens.
+      if(!t || t.kind!=='refresh' || t.via || t.resource!==resource || t.expires<Date.now() || t.clientId!==a.client_id)return r.status(400).json({error:'invalid_grant'});
       return r.json(issue(t.clientId,found.space,a.refresh_token));
     }
     return r.status(400).json({error:'unsupported_grant_type'});

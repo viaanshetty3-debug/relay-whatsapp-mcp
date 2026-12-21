@@ -215,3 +215,84 @@ test('tunnel download: only from GitHub, and refused when the signature check fa
   const s = await failing.start();
   assert.equal(s.state, 'error'); assert.match(s.error, /own public address/);
 });
+
+// ----- fixes from the 2.1 code review -----
+test('review: strangers cannot fill the saved client list; approval saves the client', async t => {
+  const { api, store, doorPort } = await setup(t);
+  await api('/api/chatgpt/on', { mode: 'tunnel' });
+  const door = o => raw(doorPort(), o);
+  for (let i = 0; i < 150; i++) await door({ method: 'POST', path: '/oauth/register', headers: { 'content-type': 'application/json' }, body: { client_name: 'spam', redirect_uris: ['https://evil.example/cb'] } });
+  assert.equal(Object.keys(store.kv('oauth:clients') || {}).length, 0, 'unapproved registrations are not saved');
+  assert.equal((await api('/api/clients')).json.length, 0);
+  await connect(door, { approve: true, api });
+  assert.deepEqual((await api('/api/clients')).json.map(c => c.name), ['ChatGPT'], 'the approved client is saved and can be revoked');
+});
+
+test('review: one waiting request per client, at most 3 per visitor', async t => {
+  const { api, doorPort } = await setup(t);
+  await api('/api/chatgpt/on', { mode: 'tunnel' });
+  const door = o => raw(doorPort(), o);
+  const authorize = async (name, ip) => {
+    const c = (await door({ method: 'POST', path: '/oauth/register', headers: { 'content-type': 'application/json' }, body: { client_name: name, redirect_uris: ['https://chatgpt.com/cb'] } })).json;
+    const params = new URLSearchParams({ client_id: c.client_id, redirect_uri: 'https://chatgpt.com/cb', response_type: 'code', code_challenge: digest('v'.repeat(43)), code_challenge_method: 'S256' });
+    return { c, params, go: () => door({ path: '/oauth/authorize?' + params, headers: { 'cf-connecting-ip': ip } }) };
+  };
+  const one = await authorize('ChatGPT', '203.0.113.1');
+  await one.go(); await one.go(); await one.go();
+  assert.equal((await api('/api/chatgpt')).json.pending.length, 1, 'retries replace the waiting request');
+  for (let i = 0; i < 3; i++) await (await authorize('fake' + i, '198.51.100.7')).go();
+  assert.equal((await (await authorize('fake4', '198.51.100.7')).go()).status, 429, 'a 4th from the same visitor is refused');
+  assert.equal((await api('/api/chatgpt')).json.pending.length, 4);
+});
+
+test('review: only the first account sees and approves ChatGPT requests', async t => {
+  const { api, app, doorPort } = await setup(t);
+  await api('/api/chatgpt/on', { mode: 'tunnel' });
+  const door = o => raw(doorPort(), o);
+  const { pending } = await connect(door, { approve: false, api });
+  const other = { id: 'second-account' };
+  assert.deepEqual(app.locals.chatgpt.status(other).pending, []);
+  assert.equal(app.locals.chatgpt.status({ id: 'default' }).pending.length, 1);
+  assert.ok(pending[0].id);
+});
+
+test('review: door refresh tokens cannot be traded for dashboard tokens', async t => {
+  const { api, config, doorPort, store } = await setup(t);
+  await api('/api/chatgpt/on', { mode: 'tunnel' });
+  const door = o => raw(doorPort(), o);
+  const { tokens } = await connect(door, { approve: true, api });
+  const client = Object.values(store.kv('oauth:clients'))[0];
+  const r = await fetch(config.base + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id }) });
+  assert.equal(r.status, 400);
+});
+
+test('review: CF-Connecting-IP is trusted only behind the Cloudflare tunnel; own address allows a proxy Host', async t => {
+  const { api, app, doorPort } = await setup(t);
+  await api('/api/chatgpt/on', { mode: 'custom', customUrl: 'https://relay.example.com' });
+  assert.equal(app.locals.chatgpt.door.trustCloudflare, false);
+  const viaProxy = await raw(doorPort(), { host: '127.0.0.1:' + doorPort(), path: '/.well-known/oauth-authorization-server' });
+  assert.equal(viaProxy.status, 200, 'a reverse proxy that sends the local Host still works');
+  assert.equal(viaProxy.json.issuer, 'https://relay.example.com');
+  await api('/api/chatgpt/on', { mode: 'tunnel' });
+  assert.equal(app.locals.chatgpt.door.trustCloudflare, true);
+  assert.equal((await raw(doorPort(), { host: '127.0.0.1:' + doorPort(), path: '/.well-known/oauth-authorization-server' })).status, 403, 'not in tunnel mode');
+});
+
+test('review: a door that cannot start reports the error instead of spinning', async t => {
+  const { api, app } = await setup(t);
+  const blocker = createServer(); await new Promise(r => blocker.listen(0, '127.0.0.1', r)); t.after(() => blocker.close());
+  await app.locals.chatgpt.close();
+  // Point a fresh controller at a busy port.
+  const { createChatGPT } = await import('../src/chatgpt.js');
+  const busy = createChatGPT({ port: 0, dir: '/tmp', production: false }, { default: { store: { kv: (() => { let v; return (k, x) => x === undefined ? v : (v = x); })() } }, all: () => [], get: () => null }, { tunnel: new FakeTunnel(), doorPort: blocker.address().port });
+  await assert.rejects(busy.on({ mode: 'tunnel' }), /in use/);
+  const s = busy.status();
+  assert.match(s.error, /in use/); assert.equal(s.url, null);
+  await busy.off(); assert.equal(busy.status().error, null);
+  assert.equal((await api('/api/chatgpt')).json.error, null);
+});
+
+test('review: the api.trycloudflare.com host in error messages is never taken as the address', () => {
+  assert.equal('failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": EOF'.match(TUNNEL_URL), null);
+  assert.equal('|  https://calm-sea-1.trycloudflare.com  |'.match(TUNNEL_URL)[0], 'https://calm-sea-1.trycloudflare.com');
+});

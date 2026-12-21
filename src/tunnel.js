@@ -14,7 +14,8 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 export const CLOUDFLARE_TEAM = '68WVV388M8';
-export const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
+// The tunnel's own address; never api.trycloudflare.com, which cloudflared names in its error messages.
+export const TUNNEL_URL = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com(?![\w.-]*\/)/;
 
 // The official release file for this computer, or null when Cloudflare doesn't publish one.
 export function releaseAsset(platform = process.platform, arch = process.arch) {

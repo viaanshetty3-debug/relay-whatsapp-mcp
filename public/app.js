@@ -1,6 +1,7 @@
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 let profile=(()=>{try{return localStorage.getItem('relay-profile')||'main';}catch{return 'main';}})();
+let chatgptState=null,chatgptSeen=new Set(); // Connect ChatGPT (declared early: lock() clears it)
 const byId=new Map();let selecting=null;let token=sessionStorage.getItem('relay-token') || '',state={},chats=[],selected=null,replyTo=null,editing=null,unread=false,view='inbox',events=[],streamAbort,refreshTimer,pageSize=100;
 let mediaUrl,mediaRequest=0,mediaAnalysisTimer,mediaJob;
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -18,7 +19,7 @@ const withProfile=path=>path+(path.includes('?')?'&':'?')+'profile='+encodeURICo
 async function tool(name,args={}){return (await api('/api/tools/'+name,args)).result;}
 function guarded(fn){return (...args)=>{if(args[0]?.type==='submit')args[0].preventDefault();return Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message));};}
 // signOut false: the server already refused this session (signed out elsewhere, or locked after idling), so only show the right page.
-function lock(signOut=true){signOut=signOut!==false;streamAbort?.abort();clearTimeout(refreshTimer);$('#media-dialog').close();clearMedia();const hadToken=Boolean(token);token='';sessionStorage.removeItem('relay-token');$('#workspace').hidden=true;$('#login').hidden=false;$('#token').value='';resetWorkspace();
+function lock(signOut=true){signOut=signOut!==false;streamAbort?.abort();clearTimeout(refreshTimer);$('#media-dialog').close();clearMedia();const hadToken=Boolean(token);token='';sessionStorage.removeItem('relay-token');$('#workspace').hidden=true;$('#login').hidden=false;$('#token').value='';chatgptState=null;resetWorkspace();
   // Signing out leaves this browser's other accounts signed in; the next one comes to the front.
   (hadToken||!signOut?Promise.resolve():fetch('/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{})).then(()=>showAuth()).catch(()=>{});}
 // Clears everything on screen that belongs to one account or WhatsApp profile.
@@ -694,15 +695,14 @@ async function addLocalApp(app){
   else out.textContent=!r.installed?'Claude Code isn’t installed on this computer.':r.added?'Added to Claude Code. Start claude and ask about your WhatsApp.':'Claude Code reported a problem: '+(r.error||'unknown');
 }
 // ----- Connect ChatGPT (chatgpt.js on the server) -----
-let chatgptState=null,chatgptSeen=new Set();
 async function renderChatGPT(){
   const s=chatgptState=await api('/api/chatgpt');$('#chatgpt-card').hidden=!s.available;if(!s.available)return;
-  const t=s.tunnel,busy=s.enabled&&!s.url&&(!t||['starting','installing'].includes(t.state));
-  $('#chatgpt-off').hidden=s.enabled&&!(t?.state==='error');$('#chatgpt-busy').hidden=!busy;$('#chatgpt-live').hidden=!s.url;
+  const t=s.tunnel,busy=s.enabled&&!s.url&&!s.error;
+  $('#chatgpt-off').hidden=s.enabled&&!s.error;$('#chatgpt-busy').hidden=!busy;$('#chatgpt-live').hidden=!s.url;
   $('#chatgpt-busy-text').textContent=t?.state==='installing'?'Downloading Cloudflare’s tunnel program…':'Getting your public address…';
   $('#chatgpt-door-target').textContent=s.doorTarget;
   if(s.url){$('#chatgpt-url').textContent=s.mcpUrl;$('#chatgpt-note').textContent=s.mode==='tunnel'?'This free address changes when Relay or your computer restarts. If ChatGPT stops reaching WhatsApp, come back here and update the connector with the new address.':'Using your own address. Make sure it forwards to '+$('#chatgpt-door-target').textContent+'.';}
-  const error=t?.state==='error'?t.error:null;$('#chatgpt-error').hidden=!error;$('#chatgpt-error').textContent=error||'';
+  $('#chatgpt-error-box').hidden=!(s.enabled&&s.error);$('#chatgpt-error').textContent=s.error?'ChatGPT access couldn’t start: '+s.error:'';
   $('#chatgpt-pending').innerHTML=s.pending.map(p=>`<div class="list-card"><div><strong>${escape(p.client)} wants to connect</strong><p>Code <strong class="code-match">${escape(p.code)}</strong>. Approve only if ChatGPT shows the same code.</p></div><div class="local-apps"><button data-chatgpt-approve="${escape(p.id)}">Approve</button><button class="quiet danger" data-chatgpt-deny="${escape(p.id)}">Deny</button></div></div>`).join('');
   const fresh=s.pending.filter(p=>!chatgptSeen.has(p.id));fresh.forEach(p=>chatgptSeen.add(p.id));
   if(fresh.length&&view!=='connections')toast('ChatGPT is asking to connect. Open Connections to approve it.');
@@ -710,6 +710,8 @@ async function renderChatGPT(){
 $('#chatgpt-on').onclick=guarded(async()=>{$('#chatgpt-off').hidden=true;$('#chatgpt-busy').hidden=false;$('#chatgpt-busy-text').textContent='Getting your public address… (up to a minute the first time)';await api('/api/chatgpt/on',{mode:'tunnel'});await renderChatGPT();});
 $('#chatgpt-custom-form').onsubmit=guarded(async()=>{await api('/api/chatgpt/on',{mode:'custom',customUrl:$('#chatgpt-custom-url').value});await renderChatGPT();});
 $('#chatgpt-off-button').onclick=guarded(async()=>{if(!confirm('Turn off ChatGPT access? ChatGPT will stop reaching your WhatsApp until you turn it on again.'))return;await api('/api/chatgpt/off',{});await renderChatGPT();toast('ChatGPT access is off');});
+const chatgptStop=guarded(async()=>{await api('/api/chatgpt/off',{});await renderChatGPT();toast('ChatGPT access is off');});
+$('#chatgpt-cancel').onclick=chatgptStop;$('#chatgpt-stop').onclick=chatgptStop;
 $('#chatgpt-copy').onclick=guarded(async()=>{await navigator.clipboard.writeText($('#chatgpt-url').textContent);toast('Address copied. Paste it into ChatGPT.');});
 $('#chatgpt-pending').addEventListener('click',guarded(async e=>{
   const yes=e.target.closest('[data-chatgpt-approve]'),no=e.target.closest('[data-chatgpt-deny]');
@@ -717,7 +719,7 @@ $('#chatgpt-pending').addEventListener('click',guarded(async e=>{
   if(no){await api('/api/chatgpt/deny/'+encodeURIComponent(no.dataset.chatgptDeny),{});toast('Denied');}
   await renderChatGPT();
 }));
-setInterval(()=>{if(state&&!document.hidden&&(chatgptState?.enabled||view==='connections'))renderChatGPT().catch(()=>{});},4000);
+setInterval(()=>{if(!$('#workspace').hidden&&!document.hidden&&(chatgptState?.enabled||view==='connections'))renderChatGPT().catch(()=>{});},4000);
 $('#add-claude-desktop').onclick=guarded(()=>addLocalApp('claude-desktop'));
 $('#add-claude-code').onclick=guarded(()=>addLocalApp('claude-code'));
 $('#add-cursor').onclick=guarded(()=>addLocalApp('cursor'));
