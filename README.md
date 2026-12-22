@@ -9,6 +9,7 @@
 [![MCP tools](https://img.shields.io/badge/MCP%20tools-64-8A2BE2.svg)](#tool-reference)
 [![Security policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![npm](https://img.shields.io/npm/v/relay-whatsapp-mcp.svg)](https://www.npmjs.com/package/relay-whatsapp-mcp)
+[![Relay MCP server on Glama](https://glama.ai/mcp/servers/viaanshetty3-debug/relay-whatsapp-mcp/badges/score.svg)](https://glama.ai/mcp/servers/viaanshetty3-debug/relay-whatsapp-mcp)
 
 <p align="center"><img src="https://raw.githubusercontent.com/viaanshetty3-debug/relay-whatsapp-mcp/main/docs/claude-reads-whatsapp.png" alt="Asked &quot;What did I miss on WhatsApp? Is there anything I need to reply to?&quot;, Claude uses Relay's list_chats and get_messages tools and answers: two chats need a reply (Alex wants the project notes; the Weekend crew group is waiting for you to confirm Saturday at 10), one needs nothing, and it has not sent anything." width="760"></p>
 <p align="center"><sub>A real Claude answer through Relay, using the sample chats from <code>npx relay-whatsapp-mcp demo</code>. Claude reads; it only sends when you ask.</sub></p>
@@ -519,6 +520,10 @@ Linux (systemd) and Windows (Task Scheduler) auto-start are installed and checke
 - Only history that WhatsApp syncs to the linked device is available.
 - AI clients read live data when they call a tool. Relay doesn't make an idle conversation run on its own, and there are no automatic AI replies.
 - WhatsApp credentials and message history are **encrypted at rest** with a per-device key kept in the Keychain (macOS) or a private key file in your user profile (Windows, Linux, Termux). This protects copies and backups of `data/`, not a machine someone is signed in to, and the media cache isn't encrypted yet. See [SECURITY.md](SECURITY.md#encryption-at-rest-on-each-bridge).
+
+## Relay on Glama
+
+Relay is listed on [Glama](https://glama.ai/mcp/servers/viaanshetty3-debug/relay-whatsapp-mcp). There you can browse its tools and quality score, and try it in the browser with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
 
 ## License
 
