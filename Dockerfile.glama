@@ -1,0 +1,10 @@
+# Glama inspector image: Relay's 64 tools over stdio, backed by sample chats (no WhatsApp account).
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY src ./src
+COPY public ./public
+COPY bin ./bin
+COPY deploy/glama-demo.sh ./deploy/glama-demo.sh
+CMD ["sh", "deploy/glama-demo.sh"]
