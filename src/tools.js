@@ -1,4 +1,6 @@
 import { localPollResults } from './poll-results.js';
+import { replyFromHistory, followUp, draftUpdates, taskRow, UPDATE_LIMIT } from './inbox.js';
+import { activityAlerts } from './activity.js';
 import { z } from 'zod';
 import { downloadQueue } from './media-queue.js';
 import { readFileSync } from 'node:fs';
@@ -475,6 +477,13 @@ export class Bridge {
       const messages=s.messages(a).map(clean).reverse();
       return {chat:a.chat,offset:a.offset,count:messages.length,nextOffset:a.offset+messages.length,data:a.format==='json'?messages:messages.map(m=>`[${new Date(m.timestamp*1000).toISOString()}] ${m.fromMe?'You':m.pushName||m.sender}: ${m.deleted?'[deleted]':m.text||'['+m.kind+']'}`).join('\n')};
     });
+    // Inbox helpers: read synced history or save local state only; nothing here sends or marks read (src/inbox.js, src/activity.js).
+    const chatList=z.array(chat).min(1).max(4);
+    add('suggest_reply_from_history','Find what was said about something in up to 4 chats (keyword match over the 40 most recent messages in each) and, when exactly one message matches, suggest a short question to confirm it. Returns citations; the suggestion is for the owner to read and is never sent.',{query:z.string().min(1).max(160),chats:chatList},a=>replyFromHistory(this,a));
+    add('follow_up','Watch one of your own sent messages for a reply. action watch stores a watch (chat, id, due; expires at most 7 days ahead); check reports reply-received, waiting, expired, or a suggested follow-up line when no reply is in synced history; list and cancel manage watches. Nothing is ever sent or scheduled.',{action:z.enum(['watch','check','list','cancel']),chat:chat.optional(),id:id.optional().describe('Your message to watch'),due:z.string().max(40).optional().describe('ISO 8601 with time zone: when to suggest a follow-up'),expires:z.string().max(40).optional().describe('ISO 8601; default one day after due, at most 7 days from now'),watchId:id.optional()},a=>followUp(this,a));
+    add('draft_updates','Save individual update messages for up to '+UPDATE_LIMIT+' people as local drafts, one draft each with its own text (one person per draft, no groups). Nothing is sent; the owner reviews and sends each draft.',{updates:z.array(z.object({chat,text:z.string().min(1).max(280)}).strict()).min(1).max(UPDATE_LIMIT)},a=>draftUpdates(this,a),{write:true});
+    add('task_row_from_message','Turn one message with a "Task:" line (and optionally "Due: YYYY-MM-DD") into a spreadsheet row preview {Task, Due}. Formula-like text is made literal. Relay does not write to any spreadsheet.',{chat,id},a=>taskRow(this,a));
+    add('activity_alerts','Check whether new incoming messages arrived in the chats the owner chose for activity alerts on the dashboard. Returns only the chat and an alert id, never the message text, sender or media. Pass acknowledge with the last alert id you handled to clear it and everything before it. The AI cannot choose the chats.',{acknowledge:id.optional().describe('eventId of the last alert handled')},a=>activityAlerts(this,a));
   }
   async tick(now=Date.now()) {
     if(this.ticking || this.wa.state!=='connected' || this.config.readOnly)return;

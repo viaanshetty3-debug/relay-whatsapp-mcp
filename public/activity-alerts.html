@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#132723">
+  <title>Activity alerts · Relay</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/activity-alerts.css">
+  <script type="module" src="/activity-alerts.js"></script>
+</head>
+<body>
+  <main class="alerts-page">
+    <header class="alerts-header">
+      <a href="/" class="alerts-back">← Relay dashboard</a>
+      <label class="alerts-profile">Profile <select id="profile"></select></label>
+    </header>
+    <h1>Activity alerts<span class="mint">.</span></h1>
+    <p class="alerts-intro">For the chats you tick, your AI can ask whether new messages arrived (the activity_alerts tool) without receiving their text, sender or attachments. Your AI can’t change this list.</p>
+    <p id="request-error" class="alerts-error" role="alert" hidden></p>
+    <section class="alerts-card" aria-labelledby="alerts-title">
+      <h2 id="alerts-title">Chats</h2>
+      <form id="alerts-form" class="alerts-form">
+        <fieldset id="alert-chats" class="alerts-checks"></fieldset>
+        <button class="button" type="submit">Save alert chats</button>
+      </form>
+      <p id="alerts-status" class="alerts-note" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

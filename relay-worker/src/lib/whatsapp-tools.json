@@ -3091,5 +3091,244 @@
     "execution": {
       "taskSupport": "forbidden"
     }
+  },
+  {
+    "name": "suggest_reply_from_history",
+    "description": "Find what was said about something in up to 4 chats (keyword match over the 40 most recent messages in each) and, when exactly one message matches, suggest a short question to confirm it. Returns citations; the suggestion is for the owner to read and is never sent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "chats": {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 150,
+            "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+          }
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "query",
+        "chats"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "follow_up",
+    "description": "Watch one of your own sent messages for a reply. action watch stores a watch (chat, id, due; expires at most 7 days ahead); check reports reply-received, waiting, expired, or a suggested follow-up line when no reply is in synced history; list and cancel manage watches. Nothing is ever sent or scheduled.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "watch",
+            "check",
+            "list",
+            "cancel"
+          ]
+        },
+        "chat": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+        },
+        "id": {
+          "description": "Your message to watch",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "due": {
+          "description": "ISO 8601 with time zone: when to suggest a follow-up",
+          "type": "string",
+          "maxLength": 40
+        },
+        "expires": {
+          "description": "ISO 8601; default one day after due, at most 7 days from now",
+          "type": "string",
+          "maxLength": 40
+        },
+        "watchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "draft_updates",
+    "description": "Save individual update messages for up to 3 people as local drafts, one draft each with its own text (one person per draft, no groups). Nothing is sent; the owner reviews and sends each draft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "updates": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chat": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 150,
+                "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280
+              }
+            },
+            "required": [
+              "chat",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "updates"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "task_row_from_message",
+    "description": "Turn one message with a \"Task:\" line (and optionally \"Due: YYYY-MM-DD\") into a spreadsheet row preview {Task, Due}. Formula-like text is made literal. Relay does not write to any spreadsheet.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Exact WhatsApp chat JID from list_chats, or a phone number with country code"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "chat",
+        "id"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "activity_alerts",
+    "description": "Check whether new incoming messages arrived in the chats the owner chose for activity alerts on the dashboard. Returns only the chat and an alert id, never the message text, sender or media. Pass acknowledge with the last alert id you handled to clear it and everything before it. The AI cannot choose the chats.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "acknowledge": {
+          "description": "eventId of the last alert handled",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "profile": {
+          "description": "Which linked WhatsApp to use: a profile id or name from list_profiles. Leave out for the main profile.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
   }
 ]
