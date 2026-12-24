@@ -160,14 +160,18 @@ test('chat: rejects bad input, other sites, and client-supplied system prompts',
   assert.match(systemPrompt('DOCS'), /ONLY the documents below[\s\S]*DOCS$/);
 });
 
-test('chat never dead-ends: hourly limit and used-up AI quota fall back to docs search', async () => {
+test('chat never dead-ends: hourly limit and used-up AI quota fall back to docs search', async t => {
+  // Limit windows are whole UTC hours, so hold the clock mid-hour: a run that starts on the hour
+  // is told "1 hour(s)", and one that crosses it starts a new window and is not limited at all.
+  const midHour = Math.floor(Date.now() / 3_600_000) * 3_600_000 + 20 * 60_000;
+  t.mock.method(Date, 'now', () => midHour);
   const env = makeEnv({ HOURLY_LIMIT_PER_IP: '2' });
   for (let i = 0; i < 2; i++) assert.equal((await ask(env, question('q'), { ip: '198.51.100.1' })).headers.get('X-Relay-Mode'), 'ai');
   const limited = await ask(env, question('How do I fix 409 another agent already connected?'), { ip: '198.51.100.1' });
   assert.equal(limited.status, 200);
   assert.equal(limited.headers.get('X-Relay-Mode'), 'docs');
   const text = await answerText(limited);
-  assert.match(text, /AI answers pause for \d+ minute/);
+  assert.match(text, /AI answers pause for 40 minute\(s\)/);
   assert.match(text, /### `409 Another Mac agent is already connected`[\s\S]*RELAY_AGENT_ID/);
   assert.equal(env.calls.length, 2, 'the limited request did not use the AI');
   assert.equal((await ask(env, question('q'), { ip: '198.51.100.2' })).headers.get('X-Relay-Mode'), 'ai', 'other networks are unaffected');
