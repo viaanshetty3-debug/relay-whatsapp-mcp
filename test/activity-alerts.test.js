@@ -58,8 +58,7 @@ test('acknowledge clears handled alerts; a full queue keeps the rest for later',
 });
 
 test('removing a chat or ALLOWED_CHATS hides its alerts; alerts survive a restart', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-alerts-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, 'bridge.sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'relay-alerts-')), file = join(dir, 'bridge.sqlite');
   {
     const store = new Store(file), bridge = new Bridge(store, {}, { allowed: new Set(), readOnly: false });
     setAlertChats(bridge, [ana, ben]); incoming(store, ana); incoming(store, ben);
@@ -67,6 +66,9 @@ test('removing a chat or ALLOWED_CHATS hides its alerts; alerts survive a restar
     store.close();
   }
   const { store, bridge } = setup(t, file);
+  // after() hooks run in the order they are added, so remove the folder only after setup's hook closes the
+  // database: Windows cannot delete an open SQLite file.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   assert.equal(activityAlerts(bridge).alerts.length, 2);
   setAlertChats(bridge, [ben]);
   assert.deepEqual(activityAlerts(bridge).alerts.map(x => x.chat), [ben]);
