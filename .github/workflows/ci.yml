@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # A branch is tested through its pull request. Testing its pushes as well ran every job twice,
+  # asked GitHub for two macOS runners per commit, and mailed two notices for one failure.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
