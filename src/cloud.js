@@ -81,8 +81,9 @@ export function createCloud(config, spaces) {
   const remember = (space, sync, rev) => save(space, { ...sync, rev, base: { mainName: space.profiles.main.name, profiles: names(space) }, at: Date.now(), error: null });
 
   // Pull, merge, push. Safe to call often; one at a time per account.
-  const running = new Map();
+  const running = new Map(), turningOff = new Set();
   function sync(space) {
+    if (turningOff.has(space.id)) return Promise.resolve(status(space));
     if (!running.has(space.id)) running.set(space.id, run(space).finally(() => running.delete(space.id)));
     return running.get(space.id);
   }
@@ -165,13 +166,18 @@ export function createCloud(config, spaces) {
   }
   // Turning it off removes the copy held by the service. Other computers keep their own accounts.
   async function off(space) {
-    const record = saved(space);
     pending.delete(space.id); clearTimeout(timers.get(space.id));
-    if (!record) return status(space);
-    let removed = false;
-    if (available()) removed = (await post('/account/delete', { email: record.email, auth: record.auth }).catch(() => ({ status: 0 }))).status === 200;
-    save(space, null);
-    return { ...status(space), cloudCopyRemoved: removed };
+    turningOff.add(space.id);
+    try {
+      // A sync still in flight would write the service's copy, and the record here, back again.
+      await running.get(space.id);
+      const record = saved(space);
+      if (!record) return status(space);
+      let removed = false;
+      if (available()) removed = (await post('/account/delete', { email: record.email, auth: record.auth }).catch(() => ({ status: 0 }))).status === 200;
+      save(space, null);
+      return { ...status(space), cloudCopyRemoved: removed };
+    } finally { turningOff.delete(space.id); }
   }
   function forget(space) { pending.delete(space.id); clearTimeout(timers.get(space.id)); }
 
