@@ -813,7 +813,7 @@
   },
   {
     "name": "send_media",
-    "description": "Remote transport: use chunked uploads for large attachments. Send an image, video, audio or document up to 500 MB. For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.",
+    "description": "Remote transport: use chunked uploads for large attachments. Send an image, video, audio or document of any size. For larger attachments, use create_media_upload and upload_media_chunk, then pass fileId. Small payloads may use base64 directly (8 MB inline transport budget). Never supply a filesystem path or URL.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -889,7 +889,7 @@
   },
   {
     "name": "download_media",
-    "description": "Download media up to 500 MB and return a private cached file handle. Use explicit delivery:inline only when bounded base64 is needed.",
+    "description": "Download media of any size and return a private cached file handle. Use explicit delivery:inline only when bounded base64 is needed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -939,7 +939,7 @@
   },
   {
     "name": "read_media_chunk",
-    "description": "Read a private cached attachment in bounded chunks. Use the fileId from download_media/read_media and repeat with nextOffset until eof. The attachment may be up to 500 MB.",
+    "description": "Read a private cached attachment in bounded chunks. Use the fileId from download_media/read_media and repeat with nextOffset until eof. Attachments of any size work this way.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -985,7 +985,7 @@
   },
   {
     "name": "create_media_upload",
-    "description": "Start a private chunked upload for sending an attachment up to 500 MB. Upload chunks using upload_media_chunk, then call send_media with fileId.",
+    "description": "Start a private chunked upload for sending an attachment of any size. Upload chunks using upload_media_chunk, then call send_media with fileId.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -998,7 +998,7 @@
         "sizeBytes": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 524288000
+          "maximum": 9007199254740991
         },
         "mimeType": {
           "type": "string",
@@ -1165,7 +1165,7 @@
   },
   {
     "name": "read_media",
-    "description": "Inspect an attachment up to 500 MB. Small files return native images/audio/documents; larger files return a file handle. If your client cannot interpret the content, call media_capabilities, analyze_media, then get_media_analysis for local transcription, document text or visual descriptions.",
+    "description": "Inspect an attachment of any size. Small files return native images/audio/documents; larger files return a file handle. If your client cannot interpret the content, call media_capabilities, analyze_media, then get_media_analysis for local transcription, document text or visual descriptions.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1232,7 +1232,7 @@
   },
   {
     "name": "analyze_media",
-    "description": "Choose a local fallback when your AI client cannot interpret an attachment. Starts an asynchronous job: auto selects transcription for audio, visual analysis plus transcript for video, description for images, or document text extraction. Choose cache to download a large attachment in the background without running a model, then transfer its fileId using read_media_chunk. Other modes: transcribe, frames, analyze, ocr, extract. Poll get_media_analysis. Sources up to 500 MB; no paid APIs.",
+    "description": "Choose a local fallback when your AI client cannot interpret an attachment. Starts an asynchronous job: auto selects transcription for audio, visual analysis plus transcript for video, description for images, or document text extraction. Choose cache to download a large attachment in the background without running a model, then transfer its fileId using read_media_chunk. Other modes: transcribe, frames, analyze, ocr, extract. Poll get_media_analysis. Sources of any size; no paid APIs.",
     "inputSchema": {
       "type": "object",
       "properties": {

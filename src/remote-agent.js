@@ -121,7 +121,7 @@ export class RemoteAgent {
       response=await this.localRequest(request.body,request.protocol);
     }
     catch(error){response={jsonrpc:'2.0',id:request?.body?.id??null,result:{isError:true,content:[{type:'text',text:error.message+'. A write may have executed; inspect WhatsApp history before retrying.'}]}};}
-    if(new TextEncoder().encode(JSON.stringify(response)).length>REMOTE_MAX_BYTES)response={jsonrpc:'2.0',id:request?.body?.id??null,result:{isError:true,content:[{type:'text',text:'Result exceeds the remote response budget. Request fewer frames, a smaller text page, or use cached file chunks. The attachment limit remains 500 MB.'}]}};
+    if(new TextEncoder().encode(JSON.stringify(response)).length>REMOTE_MAX_BYTES)response={jsonrpc:'2.0',id:request?.body?.id??null,result:{isError:true,content:[{type:'text',text:'Result exceeds the remote response budget. Request fewer frames, a smaller text page, or use cached file chunks. Attachments of any size stay available through cached file chunks.'}]}};
     const payload=parts(await seal(response,this.settings.agentKey,job.id+':response'));
     for(let index=0;index<payload.length;index++){
       let sent=false;

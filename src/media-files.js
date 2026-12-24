@@ -1,12 +1,12 @@
-import { mkdirSync,writeFileSync,readFileSync,existsSync,statSync,readdirSync,rmSync } from 'node:fs';
+import { mkdirSync,writeFileSync,readFileSync,existsSync,statSync,readdirSync,rmSync,statfsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { MEDIA_LIMIT,INLINE_MEDIA_LIMIT } from './media.js';
+import { MEDIA_LIMIT,MEDIA_LIMITED,INLINE_MEDIA_LIMIT,checkDiskSpace } from './media.js';
 import { downloadQueue } from './media-queue.js';
 
 export class MediaFiles {
-  constructor(config){this.dir=resolve(config.dir,'media-cache');mkdirSync(this.dir,{recursive:true,mode:0o700});this.preparing=new Map();this.writes=new Map();}
+  constructor(config){this.statfs=config.statfs||statfsSync;this.dir=resolve(config.dir,'media-cache');mkdirSync(this.dir,{recursive:true,mode:0o700});this.preparing=new Map();this.writes=new Map();}
   path(id){if(!/^[a-f0-9-]{36}$/.test(id))throw new Error('Invalid media file ID');return resolve(this.dir,id+'.bin');}
   save(entry){writeFileSync(this.path(entry.fileId)+'.json',JSON.stringify(entry),{mode:0o600});return entry;}
   get(id){const path=this.path(id);if(!existsSync(path+'.json')||!existsSync(path))throw new Error('Media file not found; download it again');const entry=JSON.parse(readFileSync(path+'.json','utf8'));if(Date.now()>entry.expires){this.remove(id);throw new Error('Media cache expired; download it again');}if(entry.complete&&statSync(path).size!==entry.sizeBytes)throw new Error('Cached media file is incomplete; download it again');return {...entry,path};}
@@ -19,7 +19,7 @@ export class MediaFiles {
       for(const name of readdirSync(this.dir))if(name.endsWith('.bin.json')){try{const entry=this.get(name.slice(0,-9));if(entry.chat===chat&&entry.messageId===id&&entry.complete)return entry;}catch{}}
       const entry=this.create({chat,messageId:id,complete:false,type:'download'});
       try{
-        const info=await downloadQueue(wa).run(()=>wa.downloadToFile(chat,id,entry.path));
+        const info=await downloadQueue(wa).run(()=>wa.downloadToFile(chat,id,entry.path,{checkSpace:bytes=>checkDiskSpace(this.dir,bytes,this.statfs)}));
         return this.get(this.save({...entry,...info,complete:true}).fileId);
       }catch(error){this.remove(entry.fileId);throw error;}
     })();this.preparing.set(key,promise);try{return await promise;}finally{this.preparing.delete(key);}
@@ -27,7 +27,8 @@ export class MediaFiles {
   public(entry){return {fileId:entry.fileId,filename:entry.filename,mimeType:entry.mimeType,sizeBytes:entry.sizeBytes,expiresAt:new Date(entry.expires).toISOString(),delivery:'file',chunkTool:'read_media_chunk',analysisTool:'analyze_media'};}
   response(entry){return entry.sizeBytes<=INLINE_MEDIA_LIMIT?{...this.public(entry),delivery:'inline',base64:readFileSync(entry.path).toString('base64')}:this.public(entry);}
   createUpload({chat,sizeBytes,mimeType,filename}){
-    if(!Number.isSafeInteger(sizeBytes)||sizeBytes<1||sizeBytes>MEDIA_LIMIT)throw new Error('Attachment must be between 1 byte and 500 MB');
+    if(!Number.isSafeInteger(sizeBytes)||sizeBytes<1||sizeBytes>MEDIA_LIMIT)throw new Error(MEDIA_LIMITED?'Attachment must be between 1 byte and '+Math.round(MEDIA_LIMIT/1048576)+' MB (RELAY_MEDIA_LIMIT_MB)':'Attachment size must be at least 1 byte');
+    checkDiskSpace(this.dir,sizeBytes,this.statfs);
     return this.public(this.create({type:'upload',chat,sizeBytes,mimeType,filename,received:0,complete:false}));
   }
   async append(id,offset,data){

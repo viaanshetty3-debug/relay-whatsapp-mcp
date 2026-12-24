@@ -9,26 +9,52 @@ import { Bridge, mcpServer } from '../src/tools.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { WhatsApp } from '../src/whatsapp.js';
-import { MEDIA_LIMIT,INLINE_MEDIA_LIMIT,messageContent,mediaToolResult } from '../src/media.js';
+import { MEDIA_LIMIT,MEDIA_LIMITED,INLINE_MEDIA_LIMIT,DISK_RESERVE,mediaLimitFrom,messageContent,mediaToolResult } from '../src/media.js';
+import { spawnSync } from 'node:child_process';
 const chat='15550100001@s.whatsapp.net',other='15550100002@s.whatsapp.net';
 function fixture(t,options={}){
-  const dir=mkdtempSync(resolve(tmpdir(),'relay-media-large-')),store=new Store(':memory:'),config={dir,allowed:new Set(),readOnly:false,...options};
+  const dir=mkdtempSync(resolve(tmpdir(),'relay-media-large-')),store=new Store(':memory:'),config={dir,allowed:new Set(),readOnly:false,statfs:()=>({bavail:1e9,bsize:4096}),...options};
   const wa={status:()=>({state:'connected'}),send:async(c,content)=>({chat:c,content,status:'submitted'}),downloadToFile:async(c,id,path)=>{writeFileSync(path,'hello');return {filename:'notes.txt',mimeType:'text/plain',sizeBytes:5};}};
   const bridge=new Bridge(store,wa,config);
   store.message({chat,id:'doc',timestamp:1,text:'',kind:'documentMessage',hasMedia:true,raw:JSON.stringify({message:{documentMessage:{mimetype:'text/plain',fileName:'notes.txt'}}})});
   t.after(()=>{bridge.analysis.stop();store.close();rmSync(dir,{recursive:true,force:true});});return {dir,store,wa,bridge,config};
 }
-test('500 MB uploads are accepted at the exact boundary and sent from a private disk file',async t=>{
-  const {bridge}=fixture(t);
-  const upload=await bridge.call('create_media_upload',{chat,sizeBytes:MEDIA_LIMIT,mimeType:'application/octet-stream',filename:'large.bin'});
-  assert.equal(upload.sizeBytes,500*1024*1024);assert.ok(!('path' in upload));
-  await assert.rejects(bridge.call('create_media_upload',{chat,sizeBytes:MEDIA_LIMIT+1,mimeType:'application/octet-stream',filename:'large.bin'}));
-  // A sparse fixture verifies the full 500 MB boundary without allocating 500 MB in memory.
-  const entry=bridge.mediaFile(upload.fileId),fd=openSync(entry.path,'r+');ftruncateSync(fd,MEDIA_LIMIT-1);closeSync(fd);
-  const chunk=await bridge.call('upload_media_chunk',{fileId:upload.fileId,offset:MEDIA_LIMIT-1,base64:Buffer.from('Z').toString('base64')});assert.equal(chunk.complete,true);
+test('there is no Relay size limit: a 600 MB upload is accepted and sent from a private disk file',async t=>{
+  assert.equal(MEDIA_LIMITED,false);assert.equal(MEDIA_LIMIT,Number.MAX_SAFE_INTEGER);
+  const {bridge}=fixture(t),size=600*1024*1024;
+  const status=await bridge.call('status',{});assert.equal(status.maxAttachmentBytes,null);assert.match(status.attachmentLimit,/none/);
+  const upload=await bridge.call('create_media_upload',{chat,sizeBytes:size,mimeType:'application/octet-stream',filename:'large.bin'});
+  assert.equal(upload.sizeBytes,size);assert.ok(!('path' in upload));
+  // A sparse fixture checks the end of a 600 MB file without allocating 600 MB in memory.
+  const entry=bridge.mediaFile(upload.fileId),fd=openSync(entry.path,'r+');ftruncateSync(fd,size-1);closeSync(fd);
+  const chunk=await bridge.call('upload_media_chunk',{fileId:upload.fileId,offset:size-1,base64:Buffer.from('Z').toString('base64')});assert.equal(chunk.complete,true);
   const sent=await bridge.call('send_media',{chat,fileId:upload.fileId,mimeType:'application/octet-stream',kind:'document'});
-  assert.equal(sent.content.document.url,entry.path);assert.equal(statSync(entry.path).size,MEDIA_LIMIT);
-  const tail=await bridge.call('read_media_chunk',{fileId:upload.fileId,offset:MEDIA_LIMIT-1,length:1});assert.equal(Buffer.from(tail.base64,'base64').toString(),'Z');assert.equal(tail.eof,true);
+  assert.equal(sent.content.document.url,entry.path);assert.equal(statSync(entry.path).size,size);
+  const tail=await bridge.call('read_media_chunk',{fileId:upload.fileId,offset:size-1,length:1});assert.equal(Buffer.from(tail.base64,'base64').toString(),'Z');assert.equal(tail.eof,true);
+});
+test('free disk space is checked instead: an upload or download that would leave less than the reserve is refused',async t=>{
+  const free=1024*1024*1024,{bridge}=fixture(t,{statfs:()=>({bavail:free/4096,bsize:4096})});
+  await bridge.call('create_media_upload',{chat,sizeBytes:free-DISK_RESERVE-1,mimeType:'application/octet-stream',filename:'fits.bin'});
+  await assert.rejects(bridge.call('create_media_upload',{chat,sizeBytes:free-DISK_RESERVE+1,mimeType:'application/octet-stream',filename:'big.bin'}),/Not enough free disk space.*1,024 MB is free/);
+  // Downloads check the size WhatsApp declares before streaming anything.
+  const store=new Store(':memory:');t.after(()=>store.close());let requests=0;
+  const library={normalizeMessageContent:messageContent,downloadMediaMessage:async()=>{requests++;return Readable.from([Buffer.from('x')]);}};
+  const wa=new WhatsApp(store,{allowed:new Set()},library);wa.state='connected';wa.sock={updateMediaMessage:()=>{}};
+  store.message({chat,id:'big',timestamp:1,text:'',raw:JSON.stringify({message:{documentMessage:{mediaKey:'k',directPath:'/d',mimetype:'video/mp4',fileLength:3*free}}})});
+  const dir=mkdtempSync(resolve(tmpdir(),'relay-disk-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const { checkDiskSpace }=await import('../src/media.js');
+  await assert.rejects(wa.downloadToFile(chat,'big',resolve(dir,'out.bin'),{checkSpace:b=>checkDiskSpace(dir,b,()=>({bavail:free/4096,bsize:4096}))}),/Not enough free disk space/);
+  assert.equal(requests,0);assert.equal(existsSync(resolve(dir,'out.bin')),false);
+  // A disk that fills up mid-download leaves no partial file and says what happened.
+  library.downloadMediaMessage=async()=>({async *[Symbol.asyncIterator](){yield Buffer.from('a');const e=new Error('no space');e.code='ENOSPC';throw e;}});
+  store.message({chat,id:'fill',timestamp:1,text:'',raw:JSON.stringify({message:{documentMessage:{mediaKey:'k',directPath:'/d',mimetype:'video/mp4'}}})});
+  await assert.rejects(wa.downloadToFile(chat,'fill',resolve(dir,'fill.bin')),/disk filled up/);assert.equal(existsSync(resolve(dir,'fill.bin')),false);
+});
+test('RELAY_MEDIA_LIMIT_MB sets a limit when you want one',()=>{
+  assert.equal(mediaLimitFrom(undefined),Number.MAX_SAFE_INTEGER);assert.equal(mediaLimitFrom('none'),Number.MAX_SAFE_INTEGER);assert.equal(mediaLimitFrom('0'),Number.MAX_SAFE_INTEGER);
+  assert.equal(mediaLimitFrom('2048'),2048*1024*1024);assert.throws(()=>mediaLimitFrom('lots'),/whole number/);assert.throws(()=>mediaLimitFrom('1.5'),/whole number/);
+  const run=spawnSync(process.execPath,['--input-type=module','-e',"const m=await import('./src/media.js');console.log(JSON.stringify([m.MEDIA_LIMIT,m.MEDIA_SIZE,m.MEDIA_LIMIT_ERROR]))"],{env:{...process.env,RELAY_MEDIA_LIMIT_MB:'500'},encoding:'utf8'});
+  assert.deepEqual(JSON.parse(run.stdout),[500*1024*1024,'up to 500 MB','Media exceeds the 500 MB attachment limit set in RELAY_MEDIA_LIMIT_MB']);
 });
 test('chunked uploads serialize concurrent retries and reject conflicts, gaps and forbidden chats',async t=>{
   const {bridge,config}=fixture(t,{allowed:new Set([chat])});

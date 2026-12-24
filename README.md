@@ -113,7 +113,7 @@ You don't need the hosted part: a single bridge with Claude Desktop or Claude Co
 ## Why Relay
 
 ### 69 WhatsApp tools, not just "send a message"
-Read and search history, follow live events with a durable cursor, download and **analyse attachments up to 500 MB** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
+Read and search history, follow live events with a durable cursor, download and **analyse attachments of any size** (local transcription, PDF/OCR, video frames, optional local vision), send and reply, edit, delete, react, forward, polls, drafts, scheduled messages, groups and presence. [Full reference ↓](#tool-reference)
 
 ### Failover in about 4–6 seconds, never sending twice
 - Run an optional **standby** bridge on a second computer. If the primary sleeps or loses its connection, the standby starts serving after about **4–6 seconds** of silence (about 7–9 s with the free-tier setting), then steps back when the primary returns.
@@ -366,7 +366,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `activity_alerts` | 🟢 | Whether new messages arrived in the chats you ticked on the dashboard's Activity alerts page, without their text, sender or attachments |
 | **Media** | | |
 | `list_media` | 🟢 | Find photos, videos, voice notes, stickers and documents in history |
-| `download_media` | 🟢 | Download an attachment up to 500 MB as a private, temporary file handle. Use `delivery: "inline"` only for small files when base64 is needed; use `read_media` for a native preview |
+| `download_media` | 🟢 | Download an attachment of any size as a private, temporary file handle. Use `delivery: "inline"` only for small files when base64 is needed; use `read_media` for a native preview |
 | `read_media` | 🟢 | Inspect an attachment as a native image, audio or document, or as a file handle |
 | `read_media_chunk` | 🟢 | Read a cached attachment in bounded chunks |
 | `media_capabilities` | 🟢 | Check local transcription, PDF, video-frame and vision support |
@@ -374,7 +374,7 @@ On a second computer: clone, `npm install`, `npm run setup`, and choose **2) sta
 | `get_media_analysis` | 🟢 | Job status and paginated results |
 | `cancel_media_analysis` | ⚪ | Cancel a queued or running analysis job |
 | `delete_cached_media` | ⚪ | Remove a cached download or upload (doesn't touch WhatsApp) |
-| `create_media_upload` | 🟡 | Start a chunked upload for sending a file up to 500 MB |
+| `create_media_upload` | 🟡 | Start a chunked upload for sending a file of any size |
 | `upload_media_chunk` | 🟡 | Append up to 1 MB to an upload (safe to retry at the same offset) |
 | `send_media` | 🟡 | Send an image, video, audio, document or sticker (`kind: sticker` turns a picture, GIF or short video into a WhatsApp sticker); `voiceNote: true` sends an audio file (mp3, m4a, wav...) as a playable voice note |
 | **Groups, presence and chat settings** | | |
@@ -435,6 +435,7 @@ The bridge also exposes the resource `whatsapp://recent` (recent permitted messa
 | `GOOGLE_`/`MICROSOFT_`/`GITHUB_`/`FACEBOOK_CLIENT_ID` and `_CLIENT_SECRET` | unset | Your own OAuth apps for the sign-in buttons (used instead of the shared service) |
 | `AUTO_CONNECT` | `true` with `npm run service` | Reconnect a saved WhatsApp session on start |
 | `READ_ONLY` | `false` | Block every outgoing action, draft change and schedule |
+| `RELAY_MEDIA_LIMIT_MB` | none | Largest attachment Relay downloads or uploads, in MB. By default there is no Relay limit (WhatsApp's own limits still apply); Relay checks free disk space instead and keeps 256 MB spare |
 | `RELAY_TOOLSET` | `all` | Which tools your AI is offered. `core` is the everyday set (about 20 tools) and saves context in every conversation; add groups with commas, for example `core,voice,groups`. Groups: `core`, `messages`, `media`, `voice`, `groups`, `contacts`, `business` (`choose_option`, `labels`), `inbox` (`suggest_reply_from_history`, `follow_up`, `draft_updates`, `task_row_from_message`, `activity_alerts`). The dashboard always has every tool |
 | `ALLOWED_CHATS` | all chats | Comma-separated chat JIDs the AI may access |
 | `PUBLIC_URL` | local | Public HTTPS origin if you expose the bridge directly (enables OAuth) |

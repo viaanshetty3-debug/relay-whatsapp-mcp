@@ -12,7 +12,7 @@ const mediaStatus=error=>error?.output?.statusCode??error?.status??error?.status
 const expiredAfterRefresh=error=>error&&!MEDIA_REFRESH_STATUS.includes(mediaStatus(error))?error:new Error('This older file still could not be downloaded after WhatsApp sent a new link'+(mediaStatus(error)?' (the server answered '+mediaStatus(error)+')':'')+'. Your phone may no longer have it.');
 import { hasLinkedCredentials } from './session-state.js';
 import { useEncryptedAuthState, sealAuthFolder, readAuthFile } from './vault.js';
-import { mediaInfo, MEDIA_KINDS, MEDIA_LIMIT } from './media.js';
+import { mediaInfo, MEDIA_KINDS, MEDIA_LIMIT, MEDIA_LIMIT_ERROR, INLINE_MEDIA_LIMIT } from './media.js';
 import { voiceSettings } from './voice-settings.js';
 
 // ----- call logs -----
@@ -451,8 +451,8 @@ export class WhatsApp extends EventEmitter {
       throw new Error('This file\'s download link has expired, and WhatsApp could not make a new one: '+(error?.message||error));
     }finally{clearTimeout(timer);}
   }
-  async download(chat,id,maxBytes=MEDIA_LIMIT) {
-    const limitError=maxBytes===MEDIA_LIMIT?'Media exceeds the 500 MB attachment limit':'Media exceeds the inline download limit';
+  async download(chat,id,maxBytes=INLINE_MEDIA_LIMIT) {
+    const limitError=maxBytes===MEDIA_LIMIT?MEDIA_LIMIT_ERROR:'Media exceeds the inline download limit';
     const raw=this.raw(chat,id);if(!raw)throw new Error('Message not found');
     const body=this.lib.normalizeMessageContent(raw.message);
     const media=Object.entries(body || {}).find(([kind,value])=>MEDIA_KINDS[kind] && value?.mediaKey)?.[1];
@@ -462,15 +462,17 @@ export class WhatsApp extends EventEmitter {
     const chunks=[];let size=0;for await(const c of stream){size+=c.length;if(size>maxBytes){stream.destroy?.();throw new Error(limitError);}chunks.push(c);}
     return {mimeType:media.mimetype || 'application/octet-stream',filename:media.fileName || id,base64:Buffer.concat(chunks).toString('base64')};
   }
-  async downloadToFile(chat,id,destination) {
+  async downloadToFile(chat,id,destination,{checkSpace}={}) {
     const raw=this.raw(chat,id);if(!raw)throw new Error('Message not found');
     const body=this.lib.normalizeMessageContent(raw.message),media=Object.entries(body||{}).find(([kind,value])=>MEDIA_KINDS[kind]&&value?.mediaKey)?.[1];
     if(!media)throw new Error('No downloadable media');
-    if((mediaInfo({message:body})?.sizeBytes||0)>MEDIA_LIMIT)throw new Error('Media exceeds the 500 MB attachment limit');
+    const expected=mediaInfo({message:body})?.sizeBytes||0;
+    if(expected>MEDIA_LIMIT)throw new Error(MEDIA_LIMIT_ERROR);
+    if(expected)checkSpace?.(expected);
     const stream=await this.mediaStream(chat,id,raw);
-    let size=0;const guard=new Transform({transform(chunk,_encoding,callback){size+=chunk.length;callback(size>MEDIA_LIMIT?new Error('Media exceeds the 500 MB attachment limit'):null,chunk);}});
+    let size=0;const guard=new Transform({transform(chunk,_encoding,callback){size+=chunk.length;callback(size>MEDIA_LIMIT?new Error(MEDIA_LIMIT_ERROR):null,chunk);}});
     try{await pipeline(stream,guard,createWriteStream(destination,{flags:'w',mode:0o600}));}
-    catch(error){rmSync(destination,{force:true});throw error;}
+    catch(error){rmSync(destination,{force:true});if(error?.code==='ENOSPC')throw new Error('The disk filled up while downloading this attachment, so the partial file was removed. Free up space and try again.');throw error;}
     return {mimeType:media.mimetype||'application/octet-stream',filename:media.fileName||id,sizeBytes:size};
   }
   // Unlinks this device from the WhatsApp account (used when a profile is removed).
