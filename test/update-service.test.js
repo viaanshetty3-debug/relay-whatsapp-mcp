@@ -51,7 +51,7 @@ function fakeRelease(root, version, { fail = false, slowFile } = {}) {
   `);
 }
 
-function fixture(t, { busy = false, badUpdate = false, saved = false, startTimeout = 10000 } = {}) {
+function fixture(t, { busy = false, badUpdate = false, saved = false, failChecks = 0, checkInterval = 200, startTimeout = 10000 } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'relay-service-update-'));
   const baseRoot = join(home, 'base');
   const dataDir = join(home, 'data');
@@ -79,11 +79,13 @@ function fixture(t, { busy = false, badUpdate = false, saved = false, startTimeo
       process.emit('SIGTERM');
       process.disconnect();
     });
+    let failures = ${failChecks};
     await runService({ baseRoot, args: ['--bridge-only', '--', '--test-bridge-argument'],
       stage: ({ currentRoot, skipVersion }) => {
         appendFileSync(process.env.FIXTURE_EVENTS, JSON.stringify({ event: 'check', skipVersion }) + '\\n');
+        if (failures-- > 0) throw new Error('The operation was aborted');
         if (currentRoot !== candidate.root && skipVersion !== candidate.version) return candidate;
-      }, initialWait: 150, checkInterval: 200, retryInterval: 100, startTimeout: ${startTimeout},
+      }, initialWait: 150, checkInterval: ${checkInterval}, retryInterval: 100, startTimeout: ${startTimeout},
     });
   `);
 
@@ -198,4 +200,12 @@ test('a saved update that keeps crashing is dropped only after three starts in a
     await runner.stop();
     assert.equal(existsSync(example.activeVersion), start < 3, `after start ${start}`);
   }
+});
+
+test('a failed update check is tried again soon, not after the long normal interval', async t => {
+  const example = fixture(t, { failChecks: 1, checkInterval: 3600000 });
+  const runner = example.start();
+  await example.waitFor(entries => activated(entries, nextVersion).length === 1, runner);
+  assert.match(runner.output(), /Update check failed: The operation was aborted/);
+  await runner.stop();
 });
