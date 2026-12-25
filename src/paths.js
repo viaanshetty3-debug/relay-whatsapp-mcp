@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 export const packageDir = resolve(fileURLToPath(new URL('../', import.meta.url)));
 export const runtimeRoot = resolve(process.env.RELAY_RUNTIME_ROOT || packageDir);
 export const autoUpdatesEnabled = (env = process.env) => env.RELAY_AUTO_UPDATE === 'true';
+// Moving to a new major version (2.x to 3.x) by itself is a separate choice.
+export const majorUpdatesEnabled = (env = process.env) => autoUpdatesEnabled(env) && env.RELAY_AUTO_UPDATE_MAJOR === 'true';
 
 const segments = dir => dir.split(/[\\/]+/);
 export const isInstalledPackage = (dir = packageDir) => segments(dir).includes('node_modules');

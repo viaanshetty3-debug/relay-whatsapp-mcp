@@ -12,8 +12,8 @@ import { existsSync, mkdirSync, openSync, readFileSync, writeSync, realpathSync 
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
-import { autoUpdatesEnabled, defaultDataDir, home, loadEnv, runtimeRoot } from '../src/paths.js';
-import { readActiveUpdate, rememberActiveUpdate, stageUpdate } from '../src/managed-updates.js';
+import { autoUpdatesEnabled, defaultDataDir, home, loadEnv, majorUpdatesEnabled, runtimeRoot } from '../src/paths.js';
+import { clearFailedStarts, countFailedStart, readActiveUpdate, rememberActiveUpdate, stageUpdate } from '../src/managed-updates.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 loadEnv();
@@ -32,7 +32,8 @@ export function nextDelay(previous, uptimeMs) {
 }
 
 export function runService({ baseRoot = root, args = process.argv.slice(2), env = process.env,
-  stage = stageUpdate, initialWait = 60000, checkInterval = 6 * 3600000, retryInterval = 15 * 60000 } = {}) {
+  stage = stageUpdate, initialWait = 60000, checkInterval = 6 * 3600000, retryInterval = 15 * 60000,
+  startTimeout = 90000, maxFailedStarts = 3 } = {}) {
   const separator = args.indexOf('--');
   const serviceArgs = separator === -1 ? args : args.slice(0, separator);
   const bridgeArgs = separator === -1 ? [] : args.slice(separator + 1);
@@ -41,6 +42,7 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
   const dataDir = resolve(workingDirectory, env.DATA_DIR || defaultDataDir());
   const updateDir = resolve(dataDir, '.relay-updates');
   const enabled = autoUpdatesEnabled(env);
+  const majors = majorUpdatesEnabled(env);
   const logIndex = serviceArgs.indexOf('--log');
   let output = 'inherit';
   if (logIndex !== -1 && serviceArgs[logIndex + 1]) {
@@ -63,6 +65,7 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
   let switching = false;
   let runningRoot = baseRoot;
   let failedVersion;
+  let slowUpdate; // a saved update that was only too slow to start: tried again once Relay is running
   let checkTimer;
 
   function start(entry, resumeProfiles, waitForActivation = false) {
@@ -98,21 +101,22 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
     return state;
   }
 
+  // 'ready', 'exited' (it crashed: known at once) or 'slow' (still starting when the time ran out).
   async function startRelease(releaseRoot, profiles) {
     runningRoot = releaseRoot;
     const states = entries.map(entry => start(entry, profiles, true));
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + startTimeout;
     while (!stopping && Date.now() < deadline) {
-      if (states.some((state, index) => !state || entries[index].child !== state)) return false;
+      if (states.some((state, index) => !state || entries[index].child !== state)) return 'exited';
       if (states.every(state => state.ready)) {
         const activate = ({ child }) => new Promise(fulfill => {
           child.send({ type: 'relay-activate' }, error => fulfill(!error));
         });
-        return (await Promise.all(states.map(activate))).every(Boolean);
+        return (await Promise.all(states.map(activate))).every(Boolean) ? 'ready' : 'exited';
       }
       await pause(100);
     }
-    return false;
+    return 'slow';
   }
 
   // Ask the old process to stop only after it finishes work. A busy process can decline the update.
@@ -152,7 +156,7 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
     let next = checkInterval;
     try {
       if (entries.some(entry => !entry.child?.ready)) { next = retryInterval; return; }
-      const candidate = await stage({ currentRoot: runningRoot, updateDir, signal: control.signal, skipVersion: failedVersion });
+      const candidate = await stage({ currentRoot: runningRoot, updateDir, signal: control.signal, skipVersion: failedVersion, majors }) || slowUpdate;
       if (!candidate || stopping) return;
       switching = true;
       const previous = runningRoot;
@@ -164,7 +168,8 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
         if (!stopping) log(`Update ${candidate.version} is ready; waiting for Relay to become idle.`);
         return;
       }
-      if (await startRelease(candidate.root, bridgeDrained.profiles)) {
+      slowUpdate = undefined;
+      if (await startRelease(candidate.root, bridgeDrained.profiles) === 'ready') {
         try { rememberActiveUpdate(updateDir, candidate.version); }
         catch (error) { log(`Running ${candidate.version}, but could not save the active version: ${error.message}`); }
         log(`Activated Relay ${candidate.version}.`);
@@ -185,16 +190,23 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
   }
 
   async function launch() {
-    const active = enabled && readActiveUpdate(updateDir, baseRoot);
+    const active = enabled && readActiveUpdate(updateDir, baseRoot, majors);
     if (active) {
       switching = true;
-      if (!await startRelease(active.root) && !stopping) {
-        failedVersion = active.version;
-        log(`Saved Relay ${active.version} did not start; restoring the installed release.`);
+      const result = await startRelease(active.root);
+      if (result !== 'ready' && !stopping) {
+        if (result === 'slow') slowUpdate = active; else failedVersion = active.version;
+        log(`Saved Relay ${active.version} ${result === 'slow' ? 'was too slow to start' : 'did not start'}; using the installed release for now.`);
         await discardCandidate();
-        try { rememberActiveUpdate(updateDir, null); }
-        catch (error) { log(`Could not clear the saved update: ${error.message}`); }
+        try {
+          if (countFailedStart(updateDir, active.version) >= maxFailedStarts) {
+            rememberActiveUpdate(updateDir, null);
+            log(`Relay ${active.version} failed to start ${maxFailedStarts} times in a row, so it is no longer selected.`);
+          }
+        } catch (error) { log(`Could not record the failed start: ${error.message}`); }
         runningRoot = baseRoot;
+      } else if (result === 'ready') {
+        try { clearFailedStarts(updateDir); } catch {}
       }
       switching = false;
     }

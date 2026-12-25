@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `RELAY_AUTO_UPDATE_MAJOR=true` lets automatic updates move to a new major version too (2.x to 3.x). Off by default.
+
+### Fixed
+- **A slow computer no longer undoes an automatic update for good.** Relay gave a saved update 15 seconds to start, for example while a Mac was still starting up, and then went back to the originally installed version permanently. It now waits up to 90 seconds, keeps the update selected, tries it again once Relay is running, and drops it only after three failed starts in a row.
+
 ## 2.2.0 — 2026-12-25
 
 ### Added
