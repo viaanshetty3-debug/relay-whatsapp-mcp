@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#132723">
+  <title>Send approvals · Relay</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/activity-alerts.css">
+  <link rel="stylesheet" href="/send-approvals.css">
+  <script type="module" src="/send-approvals.js"></script>
+</head>
+<body>
+  <main class="alerts-page">
+    <header class="alerts-header">
+      <a href="/" class="alerts-back">← Relay dashboard</a>
+    </header>
+    <h1>Send approvals<span class="mint">.</span></h1>
+    <p class="alerts-intro">When this is on, nothing your AI sends through Relay goes out until you press Send: on a card in your AI app, or here when the app can’t show one. Relay sends exactly what you saw, the moment you press Send, and then tells your AI. Your AI can’t change this setting or press Send for you.</p>
+    <p id="request-error" class="alerts-error" role="alert" hidden></p>
+    <section class="alerts-card" aria-labelledby="setting-title">
+      <h2 id="setting-title">Setting</h2>
+      <label class="approval-switch"><input id="approval-on" type="checkbox"> Ask me before anything my AI sends</label>
+      <p class="alerts-note">Covers messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Off by default, so existing automations keep working until you turn it on. Sends you make yourself on this dashboard don’t need approval.</p>
+      <p id="setting-status" class="alerts-note" role="status"></p>
+    </section>
+    <section class="alerts-card" aria-labelledby="pending-title">
+      <h2 id="pending-title">Waiting for you</h2>
+      <div id="pending" class="approval-list"></div>
+      <p id="pending-empty" class="alerts-note">Nothing is waiting.</p>
+    </section>
+  </main>
+</body>
+</html>

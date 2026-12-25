@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import express from 'express';
 import { resolve } from 'node:path';
 import { readFileSync,existsSync } from 'node:fs';
@@ -6,6 +6,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { mountOAuth } from './oauth.js';
 import { mountAccounts } from './accounts.js';
 import { mcpServer } from './tools.js';
+import { mediaToolResult } from './media.js';
+import { ApprovalNeeded, OWNER, mrtrCards } from './send-approval.js';
 import { alertChats, setAlertChats, ALERT_CHATS } from './activity.js';
 import { Profiles } from './profiles.js';
 import { Spaces } from './spaces.js';
@@ -31,7 +33,7 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   const publicOrigin=new URL(config.base).origin;
   const hosts=new Set([new URL(config.base).host,`127.0.0.1:${config.port}`,`localhost:${config.port}`]);
   const origins=new Set([publicOrigin,`http://127.0.0.1:${config.port}`,`http://localhost:${config.port}`]);
-  const rates=new Map();
+  const rates=new Map(),cards=mrtrCards();
   const sweep=setInterval(()=>{const now=Date.now();for(const [k,v] of rates)if(now>v.reset)rates.delete(k);},60000);sweep.unref();
   app.use((q,r,next)=>{
     r.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",'Cache-Control':'no-store'});
@@ -94,6 +96,19 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   // Activity alerts: only the owner picks the chats (dashboard, /activity-alerts.html); the AI's tool can only read and acknowledge.
   app.get('/api/activity-alerts',(q,r)=>{const b=pick(q);r.json({chats:alertChats(b.store),limit:ALERT_CHATS,readOnly:Boolean(b.config.readOnly)});});
   app.post('/api/activity-alerts',(q,r)=>r.json(setAlertChats(pick(q),q.body?.chats)));
+  // Send approval (src/send-approval.js). The setting and the Send/Cancel buttons belong to the owner's dashboard, which
+  // marks its requests with X-Relay-Client: dashboard; no AI tool reaches these routes.
+  const dashboard=(q,r,next)=>q.get('x-relay-client')==='dashboard'?next():r.status(403).json({error:'Only the owner can do this, on the Relay dashboard.'});
+  const approvals=q=>q.space.router.approvals;
+  app.get('/api/send-approval',(q,r)=>r.json({enabled:approvals(q).enabled(),pending:approvals(q).pending().map(x=>approvals(q).view(x))}));
+  app.post('/api/send-approval',dashboard,(q,r)=>{if(typeof q.body?.enabled!=='boolean')throw new Error('enabled must be true or false');r.json({enabled:approvals(q).setEnabled(q.body.enabled)});});
+  app.post('/api/send-approvals/:id/send',dashboard,async(q,r)=>r.json(await approvals(q).approve(q.params.id,{via:'dashboard'})));
+  app.post('/api/send-approvals/:id/cancel',dashboard,(q,r)=>r.json(approvals(q).cancel(q.params.id,{via:'dashboard'})));
+  // For the local MCP adapter, which shows the card in the AI app: its answer, or a wait for the dashboard.
+  app.post('/api/send-approvals/:id/card',async(q,r)=>{const a=approvals(q),rec=a.get(q.params.id);if(!rec||!a.checkKey(rec,q.body?.key))return r.status(404).json({error:'No such approval'});
+    r.json(q.body?.action==='accept'?await a.approve(q.params.id,{via:'card',key:q.body.key}):a.cancel(q.params.id,{via:'card',key:q.body.key}));});
+  app.post('/api/send-approvals/:id/wait',async(q,r)=>{const a=approvals(q),rec=a.get(q.params.id);if(!rec||!a.checkKey(rec,q.body?.key))return r.status(404).json({error:'No such approval'});
+    r.json(await a.wait(q.params.id,Math.min(45000,Math.max(0,Number(q.body?.ms)||0))));});
   app.get('/api/profiles',(q,r)=>r.json(q.space.profiles.list()));
   app.post('/api/profiles',(q,r)=>r.status(201).json(q.space.profiles.create(q.body?.name)));
   app.post('/api/profiles/:id/rename',(q,r)=>r.json(q.space.profiles.rename(q.params.id,q.body?.name)));
@@ -153,7 +168,12 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   app.post('/api/voices/remove',local,(q,r)=>r.json(voiceLibrary.remove(String(q.body?.id||''))));
   app.post('/api/voices/install-engine',local,(_q,r)=>r.json(voiceLibrary.installEngine()));
   app.post('/api/voices/test',local,async(q,r)=>{const t=await voiceLibrary.test(q.body||{});try{r.set('Cache-Control','no-store').type(t.mimetype).send(t.buffer||readFileSync(t.path));}finally{t.cleanup?.();}});
-  app.post('/api/tools/:name',async(q,r)=>r.json({result:await q.space.router.call(q.params.name,q.body || {},typeof q.query.profile==='string'?q.query.profile:undefined)}));
+  app.post('/api/tools/:name',async(q,r)=>{
+    const result=await q.space.router.call(q.params.name,q.body || {},typeof q.query.profile==='string'?q.query.profile:undefined,q.get('x-relay-client')==='dashboard'?{owner:OWNER}:{});
+    // A send waiting for the owner: older adapters show `result`; current ones use `approval` to show the card.
+    if(result instanceof ApprovalNeeded)return r.json({result:result.awaiting(),approval:{id:result.id,key:result.key,message:result.message,expiresAt:new Date(result.record.expires).toISOString()}});
+    r.json({result});
+  });
   app.get('/api/media/:fileId',(q,r,next)=>{try{const entry=pick(q).mediaFile(q.params.fileId);if(!entry.complete)throw new Error('Upload is incomplete');r.set('Content-Type',entry.mimeType);r.sendFile(entry.path,error=>{if(error)next(error);});}catch(error){next(error);}});
   app.get('/api/events',(q,r)=>{
     const bridge=pick(q);
@@ -169,6 +189,10 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
     q.on('close',()=>{clearInterval(keep);bridge.store.off('update',flush);bridge.wa.off('status',state);});
   });
   app.post('/mcp',auth,express.json({limit:'24mb'}),async(q,r)=>{
+    // The Send card for apps on protocol 2026-07-28, directly or through the hosted relay. Who asked = this account and token.
+    const principal=q.space.id+':'+createHash('sha256').update(String(q.headers.authorization||'')).digest('base64url');
+    const card=await cards.handle({body:q.body,principal,router:q.space.router,toolResult:x=>mediaToolResult(q.body?.params?.name,x)});
+    if(card)return r.json(card);
     const server=mcpServer(q.space.router);
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     r.on('close',()=>{transport.close().catch(()=>{});server.close().catch(()=>{});});
