@@ -37,7 +37,7 @@ async function setup() {
   const env = { STORE, SENDER_EMAIL: 'sender@example.com', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's', ACCOUNTS_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url'), STATE_KEY: randomBytes(32).toString('base64url') };
   const google = async (url, init) => {
     if (String(url).includes('oauth2.googleapis.com')) return Response.json({ access_token: 'gmail-token' });
-    inbox.push(/code is (\d{6})/.exec(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8'))[1]);
+    inbox.push(/code: (\d{6})/.exec(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8'))[1]);
     return Response.json({ id: '1' });
   };
   await STORE.get('vault').fetch('https://store/gmail', { method: 'PUT', body: JSON.stringify({ refresh_token: 'r' }) });

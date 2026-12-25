@@ -3,6 +3,7 @@
 // One computer can hold several accounts (spaces.js): each has its own WhatsApp profiles, data
 // and AI-app approvals, and a browser can be signed in to more than one and switch between them.
 // Each account's owner token still works for local MCP clients and as a recovery option.
+import { codeEmailParts } from './code-email.js';
 import { randomBytes, randomInt, scrypt as scryptCb, createHash, createPublicKey, verify as verifySig } from 'node:crypto';
 import { promisify } from 'node:util';
 import express from 'express';
@@ -103,9 +104,9 @@ export function createMailer(config, fetchImpl = fetch) {
   }
   let transport;
   return {
-    async send({ to, subject, text }) {
+    async send({ to, subject, text, html }) {
       if (!transport) transport = (await import('nodemailer')).default.createTransport(url);
-      await transport.sendMail({ from: process.env.MAIL_FROM || new URL(url).username.replace('%40', '@') || 'Relay', to, subject, text });
+      await transport.sendMail({ from: process.env.MAIL_FROM || new URL(url).username.replace('%40', '@') || 'Relay', to, subject, text, html });
     },
   };
 }
@@ -226,8 +227,7 @@ export function mountAccounts(app, config, spaces, { cloud } = {}) {
 
   async function sendCode(email, purpose) {
     const code = String(randomInt(0, 1000000)).padStart(6, '0');
-    const what = purpose === 'reset' ? 'reset your Relay password' : 'confirm your email for Relay';
-    if (mailer) await mailer.send({ to: email, code, purpose, subject: `Your Relay code: ${code}`, text: `Use this code to ${what}: ${code}\n\nIt expires in 10 minutes. If you didn't ask for it, ignore this email.` });
+    if (mailer) await mailer.send({ to: email, code, purpose, ...codeEmailParts({ code, purpose }) });
     return code;
   }
   // New codes: at most one per 30 s and 5 per hour per purpose. With 5 guesses per code that caps

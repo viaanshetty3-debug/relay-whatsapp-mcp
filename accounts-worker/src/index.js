@@ -14,6 +14,7 @@
 // It stores: rate-limit counters (deleted daily), the Gmail refresh token, and, only for people who
 // turn account sync on, a hash of their email, a hash of a sign-in key, and their encrypted blob.
 // It never receives a password, a WhatsApp session, a message or a contact.
+import { codeEmailParts } from '../../src/code-email.js';
 import { PROVIDERS } from '../../src/providers.js';
 
 const HOUR = 3600000, DAY = 24 * HOUR;
@@ -128,9 +129,16 @@ async function gmailAccessToken(env, fetchImpl) {
 }
 
 export function codeEmail({ from, to, code, purpose }) {
-  const action = purpose === 'reset' ? 'reset your Relay password' : purpose === 'sync' ? 'let your Relay account follow you to your other computers' : 'confirm your email for Relay';
-  const text = `Your Relay code is ${code}\r\n\r\nUse it to ${action}. It expires in 10 minutes.\r\n\r\nIf you didn't ask for this code, you can ignore this email. Relay is an open-source WhatsApp bridge: https://github.com/viaanshetty3-debug/relay-whatsapp-mcp\r\n`;
-  const mime = [`From: Relay <${from}>`, `To: ${to}`, `Subject: Your Relay code: ${code}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', text].join('\r\n');
+  const { subject, text, html } = codeEmailParts({ code, purpose });
+  const boundary = 'relay-' + crypto.randomUUID();
+  const crlf = t => t.replace(/\r?\n/g, '\r\n');
+  const mime = [
+    `From: Relay <${from}>`, `To: ${to}`, `Subject: ${subject}`, 'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
+    `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', crlf(text), '',
+    `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', crlf(html), '',
+    `--${boundary}--`, '',
+  ].join('\r\n');
   return b64u(enc.encode(mime));
 }
 

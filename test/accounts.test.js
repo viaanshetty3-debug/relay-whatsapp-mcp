@@ -72,7 +72,7 @@ test('sign up with an emailed 6-digit code, then sign in, reset the password and
   assert.equal(r.status, 400); assert.match(r.json.error, /password needs/);
   r = await call('/auth/signup', { body: PROFILE });
   assert.equal(r.status, 200); assert.equal(r.json.verify, true); assert.equal(r.json.demoCode, undefined, 'real codes are only emailed');
-  assert.equal(sent.length, 1); assert.equal(sent[0].to, 'ada@example.com'); assert.match(sent[0].subject, /^Your Relay code: \d{6}$/);
+  assert.equal(sent.length, 1); assert.equal(sent[0].to, 'ada@example.com'); assert.match(sent[0].subject, /^Your Relay verification code: \d{6}$/);
 
   const right = code(), wrong = right === '000000' ? '111111' : '000000';
   r = await call('/auth/verify', { body: { email: 'ada@example.com', code: wrong } });
