@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { codeEmailParts } from '../src/code-email.js';
 import { codeEmail } from '../accounts-worker/src/index.js';
 
@@ -31,7 +32,7 @@ test('the shared service sends plain text and HTML versions', () => {
 // Older libsignal printed whole Signal sessions, private keys included, to the console. Relay's
 // version has no console logging; fail loudly if an update brings it back.
 test('libsignal does not print sessions to the console', () => {
-  const root = new URL('../node_modules/libsignal/', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('../node_modules/libsignal/', import.meta.url));
   const files = [];
   const walk = dir => { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) { if (f !== 'node_modules') walk(p); } else if (/\.(c|m)?js$/.test(f)) files.push(p); } };
   walk(root);
