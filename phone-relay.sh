@@ -8,7 +8,11 @@ PIDFILE=data/phone-relay.pid
 
 if [ "${1:-}" = "stop" ]; then
   if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-    kill -TERM -- "-$(cat "$PIDFILE")" 2>/dev/null || kill -TERM "$(cat "$PIDFILE")"
+    # The whole group: the bridge and the agent, not only this script. (Termux's sh rejects "kill -TERM -- -PID".)
+    pid="$(cat "$PIDFILE")"
+    kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 "-$pid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "-$pid" 2>/dev/null; then echo "Relay is still stopping. Try again in a moment."; exit 1; fi
     echo "Relay stopped."
   else
     echo "Relay is not running."

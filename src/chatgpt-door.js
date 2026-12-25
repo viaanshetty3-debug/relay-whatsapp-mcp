@@ -8,10 +8,12 @@
 //
 // Approval happens in your own dashboard (Connections → ChatGPT), never on the public page:
 // nobody types a password or token on the internet-facing side.
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import express from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { mcpServer } from './tools.js';
+import { mediaToolResult } from './media.js';
+import { mrtrCards } from './send-approval.js';
 import { digest, equal } from './oauth.js';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -170,7 +172,12 @@ export class ChatGPTDoor {
       if (t?.kind === 'access' && t.via === 'chatgpt-door' && t.expires > this.now() && t.resource === this.resource) { q.space = found.space; return next(); }
       r.set('WWW-Authenticate', `Bearer resource_metadata="${this.base}/.well-known/oauth-protected-resource/mcp"`).status(401).json({ error: 'unauthorized' });
     };
+    const cards = mrtrCards();
     app.post('/mcp', auth, express.json({ limit: '24mb' }), async (q, r) => {
+      // Send approval: the same card round trip as the main /mcp endpoint (src/send-approval.js).
+      const principal = q.space.id + ':chatgpt:' + createHash('sha256').update(String(q.headers.authorization || '')).digest('base64url');
+      const card = await cards.handle({ body: q.body, principal, router: q.space.router, toolResult: x => mediaToolResult(q.body?.params?.name, x) });
+      if (card) return r.json(card);
       const server = mcpServer(q.space.router);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       r.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });

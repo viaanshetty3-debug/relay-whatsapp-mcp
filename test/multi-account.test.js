@@ -133,6 +133,10 @@ test('two accounts on one computer: separate WhatsApp profiles, chats, AI client
   assert.deepEqual(names(await call('/api/profiles')), ['Main']);
   await call('/api/profiles', { body: { name: 'Shop' } });
   const chat = '15550100001@s.whatsapp.net';
+  // Send approval is on for a new account too.
+  assert.equal((await call('/api/tools/send_message', { body: { chat, text: 'not approved' } })).json.result.status, 'awaiting_approval');
+  // (Turned off here, through the account's own setting, so the rest of this test can send.)
+  pc.spaces.get(bobId).router.approvals.setEnabled(false);
   await call('/api/tools/send_message', { body: { chat, text: 'bob-only-note' } });
   const has = async (c, opts) => JSON.stringify((await c('/api/tools/get_messages', { body: { chat }, ...opts })).json).includes('bob-only-note');
   assert.equal(await has(call), true);

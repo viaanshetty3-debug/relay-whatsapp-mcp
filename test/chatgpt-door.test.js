@@ -113,7 +113,7 @@ test('ChatGPT connects only after you approve in the dashboard, then sees the to
   const { tokens } = await connect(door, { approve: true, api });
   const tools = await listTools(door, tokens.access_token);
   assert.equal(tools.status, 200);
-  assert.equal(tools.json.result.tools.length, 69);
+  assert.equal(tools.json.result.tools.length, 70);
   // Door tokens never work on the local /mcp, and local tokens never work on the door.
   const local = await fetch(config.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + tokens.access_token }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(local.status, 401);

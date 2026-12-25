@@ -225,6 +225,25 @@ test('a write claimed by a device that goes silent is never handed to another de
   clock.now+=8000;
   const result=await (await pending).json();assert.match(result.result.content[0].text,/may have executed/);
 });
+test('send approval holds during failover: a standby that cannot ask never gets anything that writes',async t=>{
+  const {poll,owner,complete,clock}=clocked(t),mac=randomUUID(),tablet=randomUUID();
+  const call=(name,args={})=>owner({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}).then(r=>r.json());
+  const serve=async(device,extra)=>{for(let i=0;i<200;i++){const {jobs}=await poll(device,extra);if(jobs.length)return jobs;await new Promise(r=>setTimeout(r,2));if(stop)return [];}return [];};
+  const on={role:'primary',bridge:{state:'connected',sendApproval:true}},old={bridge:{state:'connected'}};let stop=false;
+  const send=async(device,extra)=>{stop=false;const answer=call('send_message',{chat:'15550100001@s.whatsapp.net',text:'Hi'}).finally(()=>{stop=true;});const jobs=await serve(device,extra);if(jobs.length)await complete(device,jobs[0],{jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:'sent by '+(device===mac?'mac':'tablet')}]}});return {jobs:jobs.length,text:(await answer).result.content[0].text};};
+  // Approval off (or never reported): the standby works as before.
+  await poll(mac,{role:'primary',bridge:{state:'connected',sendApproval:false}});assert.equal((await send(tablet,old)).text,'sent by tablet');
+  // On: the primary (which asks the owner itself) still gets sends; the old standby gets none, even after many polls.
+  await poll(mac,on);assert.equal((await send(mac,on)).text,'sent by mac');
+  for(let i=0;i<20;i++){clock.now+=5000;await poll(tablet,old);}
+  const blocked=await send(tablet,old);assert.equal(blocked.jobs,0);assert.match(blocked.text,/Nothing was sent or changed.*send approval/);
+  // A standby can't switch the rule off, reading still works there, and one that has approval on may send.
+  assert.equal((await send(tablet,{role:'standby',bridge:{state:'connected',sendApproval:false}})).jobs,0);
+  stop=false;const chats=call('list_chats');const read=await serve(tablet,old);assert.equal(read.length,1);await complete(tablet,read[0],{jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:'[]'}]}});assert.equal((await chats).result.content[0].text,'[]');
+  assert.equal((await send(tablet,{role:'standby',bridge:{state:'connected',sendApproval:true}})).text,'sent by tablet');
+  // The owner turns it off on the primary: the standby may send again.
+  await poll(mac,{role:'primary',bridge:{state:'connected',sendApproval:false}});assert.equal((await send(tablet,old)).text,'sent by tablet');
+});
 test('idle polls write only the shared state row, which still moves every time for the standby',async t=>{
   const {poll,owner,db,clock}=clocked(t),mac=randomUUID(),phone=randomUUID();
   const rows=()=>db.raw.prepare('SELECT total_changes() AS n').get().n;
