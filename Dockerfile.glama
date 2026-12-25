@@ -1,4 +1,4 @@
-# Glama inspector image: Relay's 64 tools over stdio, backed by sample chats (no WhatsApp account).
+# Glama inspector image: Relay's 69 tools over stdio, backed by sample chats (no WhatsApp account).
 FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
