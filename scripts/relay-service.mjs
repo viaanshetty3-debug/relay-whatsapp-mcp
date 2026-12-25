@@ -181,6 +181,7 @@ export function runService({ baseRoot = root, args = process.argv.slice(2), env 
         for (const entry of entries) start(entry, bridgeDrained.profiles);
       }
     } catch (error) {
+      next = retryInterval; // usually the network, or the computer went to sleep during the download
       if (!stopping) log(`Update check failed: ${error.message}`);
     } finally {
       if (switching && !stopping) for (const entry of entries) start(entry);
