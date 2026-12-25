@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { Store } from '../src/store.js';
 import { WhatsApp } from '../src/whatsapp.js';
 import { Bridge, mcpServer } from '../src/tools.js';
-import { mediaInfo, mediaThumbnail, messageContent, MEDIA_LIMIT } from '../src/media.js';
+import { mediaInfo, mediaThumbnail, messageContent, INLINE_MEDIA_LIMIT } from '../src/media.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
@@ -71,16 +71,16 @@ test('read_media respects allowlist and deletions before download, works read-on
   assert.equal((await bridge.call('download_media',{chat,id:'photo',delivery:'inline'})).base64,read.base64);
   store.message({...store.getMessage(chat,'photo'),deleted:true});await assert.rejects(bridge.call('read_media',{chat,id:'photo'}),/deleted/);assert.equal(downloads,2);
 });
-test('WhatsApp download decrypts with the library and enforces both declared and streamed byte limits',async t=>{
+test('in-memory WhatsApp downloads decrypt with the library and stop at the inline limit, declared or streamed',async t=>{
   const store=new Store(':memory:');t.after(()=>store.close());let requests=0;
   const library={normalizeMessageContent:messageContent,downloadMediaMessage:async()=>{requests++;return Readable.from([image]);}};
   const wa=new WhatsApp(store,{allowed:new Set()},library);wa.state='connected';wa.sock={updateMediaMessage:()=>{}};
   const put=length=>store.message({chat,id:'photo',timestamp:1,text:'',raw:JSON.stringify({message:{imageMessage:{mediaKey:'test',directPath:'/test',mimetype:'image/png',fileLength:length}}})});
   put(100);assert.equal((await wa.download(chat,'photo')).base64,image.toString('base64'));assert.equal(requests,1);
   await assert.rejects(wa.download(chat,'photo',1),/inline download limit/);assert.equal(requests,1);
-  put(MEDIA_LIMIT+1);await assert.rejects(wa.download(chat,'photo'),/500 MB/);assert.equal(requests,1);
-  put(0);let destroyed=false;library.downloadMediaMessage=async()=>({async *[Symbol.asyncIterator](){const chunk=Buffer.alloc(1024*1024);for(let n=0;n<500;n++)yield chunk;yield Buffer.from('x');},destroy(){destroyed=true;}});
-  await assert.rejects(wa.download(chat,'photo'),/500 MB/);assert.equal(destroyed,true);
+  put(INLINE_MEDIA_LIMIT+1);await assert.rejects(wa.download(chat,'photo'),/inline download limit/);assert.equal(requests,1);
+  put(0);let destroyed=false;library.downloadMediaMessage=async()=>({async *[Symbol.asyncIterator](){const chunk=Buffer.alloc(1024*1024);for(let n=0;n<8;n++)yield chunk;yield Buffer.from('x');},destroy(){destroyed=true;}});
+  await assert.rejects(wa.download(chat,'photo'),/inline download limit/);assert.equal(destroyed,true);
 });
 test('BufferJSON thumbnails decode correctly and oversized previews are omitted',()=>{
   const raw=JSON.stringify({message:{videoMessage:{jpegThumbnail:{type:'Buffer',data:image.toString('base64')}}}});
