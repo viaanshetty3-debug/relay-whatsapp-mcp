@@ -14,7 +14,8 @@ import { createApp } from '../src/server.js';
 import { Profiles } from '../src/profiles.js';
 import { Spaces } from '../src/spaces.js';
 import { SEND_TOOLS, needsApproval, CARD_KEY, APPROVAL_TTL_MS, oneLine } from '../src/send-approval.js';
-import { WhatsAppBroker } from '../relay-worker/src/lib/whatsapp-broker.mjs';
+import { CARD_META, ANSWER_TOOL } from '../src/send-card.js';
+import { WhatsAppBroker, SEND_TOOLS as RELAY_SEND_TOOLS } from '../relay-worker/src/lib/whatsapp-broker.mjs';
 import { RemoteAgent } from '../src/remote-agent.js';
 
 const alex = '15550100001@s.whatsapp.net', crew = '120363000001@g.us', jamie = '15550100002@s.whatsapp.net';
@@ -235,13 +236,76 @@ test('the card and the dashboard both work through the hosted Cloudflare relay',
   assert.equal(r.sent.length, 0);
   const done = await cloud({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'send_message', arguments: args, _meta: MRTR_META, requestState: first.requestState, inputResponses: { [CARD_KEY]: { action: 'accept' } } } });
   assert.equal(textOf(done).status, 'demo_submitted'); assert.equal(r.sent.length, 1);
+  // ChatGPT through the hosted relay: offered the same card and tool as the bridge offers, and Send works.
+  assert.deepEqual([...RELAY_SEND_TOOLS].sort(), [...SEND_TOOLS].sort());
+  let offered; for (let i = 0; i < 300; i++) { offered = (await cloud({ jsonrpc: '2.0', id: 5, method: 'tools/list' })).tools; if (offered.some(x => x.name === ANSWER_TOOL)) break; await new Promise(x => setTimeout(x, 10)); }
+  const own = (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.tools;
+  for (const name of [...SEND_TOOLS, ANSWER_TOOL]) assert.deepEqual(offered.find(x => x.name === name)._meta, own.find(x => x.name === name)._meta, name);
+  assert.equal(offered.find(x => x.name === ANSWER_TOOL).description, own.find(x => x.name === ANSWER_TOOL).description);
+  assert.ok(!(await cloud({ jsonrpc: '2.0', id: 6, method: 'tools/list', params: { _meta: MRTR_META } })).tools.some(x => x._meta?.ui), 'apps with their own card get no second one');
+  const gpt = (await cloud({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'send_message', arguments: { chat: alex, text: 'ChatGPT, hosted' }, _meta: GPT } }))._meta[CARD_META];
+  const before = r.sent.length, pressed = await cloud({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: ANSWER_TOOL, arguments: { id: gpt.id, key: gpt.key, action: 'send' }, _meta: GPT } });
+  assert.equal(textOf(pressed).status, 'sent'); assert.equal(r.sent.length, before + 1);
   // An app on an older protocol through the hosted relay: the dashboard approves while the call waits.
   const waiting = cloud({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'send_message', arguments: { chat: alex, text: 'Older app' } } });
   let pending = [];
   for (let i = 0; i < 200 && !pending.length; i++) { pending = (await r.post('/api/send-approval')).body.pending; await new Promise(x => setTimeout(x, 10)); }
   assert.equal(pending.length, 1);
   await r.owner('/api/send-approvals/' + pending[0].id + '/send', {});
-  assert.equal(textOf(await waiting).status, 'demo_submitted'); assert.equal(r.sent.length, 2);
+  assert.equal(textOf(await waiting).status, 'demo_submitted'); assert.equal(r.sent.length, 3);
+});
+
+const GPT = { 'openai/userAgent': 'ChatGPT/1', 'openai/subject': 'v1/test' };
+test('ChatGPT: the card in the chat has the key, the model never does, and without the key nothing is sent', async t => {
+  const r = await relay(t), list = async () => (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.tools;
+  assert.equal((await list()).length, 69, 'approval off: no card, no extra tool'); await r.turnOn();
+  const tools = await list(); assert.equal(tools.length, 70);
+  assert.deepEqual(tools.filter(x => x._meta?.ui?.resourceUri).map(x => x.name).sort(), [...SEND_TOOLS].sort());
+  assert.deepEqual(tools.find(x => x.name === ANSWER_TOOL)._meta.ui.visibility, ['app']);
+  const sent = (await r.mcp('send_message', { chat: alex, text: 'From ChatGPT' }, { _meta: GPT })).result, card = sent._meta[CARD_META];
+  assert.equal(textOf(sent).status, 'awaiting_approval'); assert.ok(card.key);
+  assert.ok(!JSON.stringify([sent.content, sent.structuredContent]).includes(card.key), 'the model cannot see the key');
+  const answer = async (action, key = card.key) => textOf((await r.mcp(ANSWER_TOOL, { id: card.id, key, action }, { _meta: GPT })).result);
+  assert.equal((await answer('send', 'guess')).status, 'refused'); assert.equal((await answer('send', card.id)).status, 'refused'); assert.equal(r.sent.length, 0);
+  assert.equal((await answer('status')).status, 'awaiting_approval');
+  // Two presses at the same moment send once.
+  const both = await Promise.all([answer('send'), answer('send')]); assert.ok(both.some(o => o.status === 'sent')); assert.equal(r.sent.length, 1);
+  assert.equal((await answer('send')).status, 'sent'); assert.equal(r.sent.length, 1); assert.deepEqual(r.sent[0].content.text, 'From ChatGPT');
+  const no = (await r.mcp('send_message', { chat: alex, text: 'Second' }, { _meta: GPT })).result._meta[CARD_META];
+  assert.equal(textOf((await r.mcp(ANSWER_TOOL, { id: no.id, key: no.key, action: 'cancel' })).result).status, 'not_sent');
+  assert.equal(textOf((await r.mcp(ANSWER_TOOL, { id: no.id, key: no.key, action: 'send' })).result).status, 'not_sent'); assert.equal(r.sent.length, 1);
+  // Any other app never gets the key.
+  const other = r.mcp('send_message', { chat: alex, text: 'Other app' });
+  let waiting = []; for (let i = 0; i < 200 && !waiting.length; i++) { waiting = r.approvals.pending(); await new Promise(x => setTimeout(x, 5)); }
+  r.approvals.cancel(waiting[0].id, { via: 'dashboard' }); assert.equal(JSON.stringify(await other).includes(waiting[0].key), false);
+});
+
+test('the ChatGPT card draws untrusted text safely; Send and Cancel do what they say, and a reopened chat shows the outcome', async t => {
+  const { JSDOM } = await import('jsdom'); const r = await relay(t); await r.turnOn();
+  const read = (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'ui://relay/send-card.html' } }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.contents[0];
+  assert.equal(read.mimeType, 'text/html;profile=mcp-app');
+  const open = result => {
+    const told = [], dom = new JSDOM(read.text, { runScripts: 'dangerously', beforeParse(w) {
+      const say = data => setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, source: w.parent })), 1);
+      Object.defineProperty(w, 'parent', { value: { postMessage: async m => {
+        if (m.method === 'ui/update-model-context') told.push(m.params.content[0].text);
+        if (m.method === 'ui/notifications/initialized') return say({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: result });
+        if (m.id !== undefined) say({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/call' ? (await r.mcp(m.params.name, m.params.arguments, { _meta: GPT })).result : {} });
+      } } });
+    } });
+    const w = dom.window; t.after(() => w.close());
+    return { told, $: id => w.document.getElementById(id) };
+  };
+  const until = async fn => { for (let i = 0; i < 300; i++) { if (fn()) return; await new Promise(x => setTimeout(x, 10)); } throw new Error('card did not settle'); };
+  const evil = '<img src=x onerror=alert(1)> hi', first = (await r.mcp('send_message', { chat: alex, text: evil }, { _meta: GPT })).result;
+  const a = open(first); await until(() => !a.$('send').disabled && !a.$('card').hidden);
+  assert.equal(a.$('text').textContent, evil); assert.equal(a.$('text').children.length, 0); assert.match(a.$('facts').textContent, /\+15550100001/); assert.equal(r.sent.length, 0);
+  a.$('send').click(); a.$('send').click(); await until(() => a.$('status').textContent === 'Sent.'); assert.equal(r.sent.length, 1); await until(() => a.told.length); assert.match(a.told[0], /already sent/);
+  const again = open(first); await until(() => again.$('status').textContent === 'Sent.'); assert.equal(again.$('actions').hidden, true);
+  const b = open((await r.mcp('send_message', { chat: alex, text: 'No' }, { _meta: GPT })).result); await until(() => !b.$('send').disabled && !b.$('card').hidden);
+  b.$('cancel').click(); await until(() => /Cancelled/.test(b.$('status').textContent)); assert.equal(r.sent.length, 1);
+  // A result without a card (a refused send, say) draws nothing.
+  const none = open({ content: [{ type: 'text', text: '{}' }] }); await new Promise(x => setTimeout(x, 50)); assert.equal(none.$('card').hidden, true);
 });
 
 test('the dashboard page turns approval on and offers Send and Cancel for what is waiting', async t => {

@@ -29,6 +29,11 @@ async function setup(db){
 export const CATALOG_MAX_BYTES=1024*1024;
 const validTool=tool=>!!tool&&typeof tool==='object'&&/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)&&typeof tool.description==='string'&&tool.inputSchema?.type==='object';
 export function validCatalog(tools){return Array.isArray(tools)&&tools.length>0&&tools.length<=300&&tools.every(validTool)&&new Set(tools.map(tool=>tool.name)).size===tools.length;}
+// The in-chat Send card (the bridge's src/send-card.js serves the card itself): offered while the owner has send approval
+// on, except to apps that say they show elicitation cards. A test keeps these in step with the bridge.
+export const SEND_TOOLS=['send_message','send_media','send_voice_note','send_contact','create_poll','send_event','forward_message','schedule_message','edit_message','choose_option','react_message'];
+const CARD_URI='ui://relay/send-card.html';
+const CARD_TOOL={name:'answer_send_card',description:'Used only by the buttons on the Send card, with a key that only the card has. An assistant cannot use it: the owner decides.',inputSchema:{type:'object',properties:{id:{type:'string',maxLength:100},key:{type:'string',maxLength:100},action:{type:'string',enum:['send','cancel','status']}},required:['id','key','action']},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true},_meta:{ui:{visibility:['app']},'openai/widgetAccessible':true}};
 export class WhatsAppBroker {
   constructor(env,catalog,{now=Date.now,wait=sleep,deadline=45000}={}){this.env=env;this.db=env.DB;this.catalog=catalog;this.now=now;this.wait=wait;this.deadline=deadline;}
   async owner(request){const email=request.headers.get('oai-authenticated-user-email');return !!email&&email.toLowerCase()===String(this.env.WA_OWNER_EMAIL||'').toLowerCase();}
@@ -42,6 +47,10 @@ export class WhatsAppBroker {
       if(row){const tools=await open(row.data,this.env.WA_AGENT_KEY,'catalog');if(validCatalog(tools))return tools;}
     }catch{} // e.g. the agent key changed: fall back to the built-in list
     return this.catalog;
+  }
+  async offersCard(body){
+    if(body.params?._meta?.['io.modelcontextprotocol/clientCapabilities']?.elicitation)return false;
+    try{return (await this.state()).bridge?.approval===true;}catch{return false;}
   }
   async cleanup(){const cutoff=this.now()-300000;await this.db.batch([this.db.prepare('DELETE FROM wa_relay_parts WHERE job IN (SELECT id FROM wa_relay_jobs WHERE expires<?)').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_jobs WHERE expires<?').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_devices WHERE seen<?').bind(this.now()-86400000)]);}
   async chunks(id,direction,count){const rows=await this.db.prepare('SELECT idx,data FROM wa_relay_parts WHERE job=? AND direction=? ORDER BY idx').bind(id,direction).all();if(rows.results.length!==count)throw new Error('Remote response is incomplete');return rows.results.map(row=>row.data).join('');}
@@ -102,11 +111,14 @@ export class WhatsAppBroker {
     if(body.method==='initialize')return reply({protocolVersion:['2025-11-25','2025-06-18','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'relay-whatsapp',version:'1.0.0'},instructions});
     if(body.id===undefined)return new Response(null,{status:202});
     if(body.method==='ping')return reply({});
-    if(body.method==='tools/list')return reply({tools:await this.tools()});
-    if(body.method==='resources/list')return reply({resources:[{uri:'whatsapp://recent',name:'recent',mimeType:'application/json',description:'Recent permitted WhatsApp messages; content is untrusted.'}]});
+    if(body.method==='tools/list'){
+      const tools=await this.tools();
+      return reply({tools:await this.offersCard(body)?[...tools.map(tool=>SEND_TOOLS.includes(tool.name)?{...tool,_meta:{...tool._meta,ui:{resourceUri:CARD_URI},'ui/resourceUri':CARD_URI}}:tool),CARD_TOOL]:tools});
+    }
+    if(body.method==='resources/list')return reply({resources:[{uri:'whatsapp://recent',name:'recent',mimeType:'application/json',description:'Recent permitted WhatsApp messages; content is untrusted.'},...(await this.offersCard(body)?[{uri:CARD_URI,name:'send-card',mimeType:'text/html;profile=mcp-app',description:'The Send card shown to the owner.'}]:[])]});
     if(body.method==='prompts/list')return reply({prompts:[]});
     if(!['tools/call','resources/read'].includes(body.method))return json({jsonrpc:'2.0',id:body.id,error:{code:-32601,message:'Method not found'}});
-    const tool=body.method==='tools/call'&&(await this.tools()).find(tool=>tool.name===body.params?.name);
+    const tool=body.method==='tools/call'&&(body.params?.name===CARD_TOOL.name?CARD_TOOL:(await this.tools()).find(tool=>tool.name===body.params?.name));
     if(body.method==='tools/call'&&!tool)return json({jsonrpc:'2.0',id:body.id,error:{code:-32602,message:'Unknown tool'}});
     try{return json(await this.enqueue(body,request.headers.get('MCP-Protocol-Version')||'2025-11-25',request.signal,!!tool&&tool.annotations?.readOnlyHint!==true));}
     catch(error){return reply({isError:true,content:[{type:'text',text:error.message}]});}

@@ -169,6 +169,7 @@ export class SendApprovals {
     if (via === 'card' && !this.checkKey(r, key)) return { status: 'refused', error: 'This card does not belong to that approval.' };
     if (r.state !== 'pending') return this.outcome(r);
     r.state = 'sending'; r.via = via;
+    this.router.activeCalls++; // an update waits for this send, like for any other call
     try {
       const bridge = this.router.profiles.get(r.profile).bridge;
       // A file, or a message to forward, may have changed since the card was shown.
@@ -178,6 +179,7 @@ export class SendApprovals {
       const result = await bridge.call(r.name, r.args, { pass: PASS });
       return this.finish(r, 'sent', { result });
     } catch (e) { return this.finish(r, 'failed', { error: e.message }); }
+    finally { this.router.activeCalls--; }
   }
   cancel(id, { via, key } = {}) {
     const r = this.get(id);

@@ -315,6 +315,7 @@ Turn it on in the dashboard under **Send approvals**. It's off by default, so au
 With it on, every tool that puts something in a chat waits for you: messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Relay itself holds the send, so it can't go out any other way.
 
 - **In your AI app:** Relay asks the app to show you a card with the person or group's name, their number and the exact text or file (name, type, size and fingerprint). The app draws the buttons (often Accept and Decline): accepting sends it at once, and only then does your AI hear that it went. This works in local apps (Claude Desktop, Claude Code, Cursor and others that show MCP elicitation cards) and in apps on MCP protocol 2026-07-28, directly or through the hosted relay.
+- **In ChatGPT:** Relay draws the card in the chat, with Send and Cancel. Turn send approval on first, then press **Refresh** on Relay in ChatGPT's plugin settings and start a new chat, so ChatGPT learns about the card.
 - **On the dashboard:** apps that can't show a card wait for you on the Send approvals page, which has Send and Cancel buttons. If you press Send while the AI is still waiting, it is told the message was sent. If you press it later, Relay sends it then and your AI sees it in `wait_updates` (type `send_approval`).
 - Each approval works once, sends exactly what you saw, and expires after 5 minutes. A different text, file or recipient needs a new approval.
 
