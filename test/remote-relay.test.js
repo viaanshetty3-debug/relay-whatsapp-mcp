@@ -129,6 +129,42 @@ function failoverPair(t){
   t.after(()=>{phone.stop();mac.stop();rmSync(dir,{recursive:true,force:true});});
   return {clock,db,phone,mac,setBridge:s=>{bridgeState=s;}};
 }
+test('the primary sends its tool list once; new tools then reach AI clients without redeploying the relay',async t=>{
+  const {db,broker,env,owner,request}=fixture(t),dir=mkdtempSync(resolve(tmpdir(),'relay-catalog-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=resolve(dir,'tools.json'),tool=name=>({name,description:'Test '+name,inputSchema:{type:'object',properties:{}}});
+  const list=async()=>(await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json()).result.tools;
+  const sent=[],agentId=randomUUID();
+  const make=(options={})=>new RemoteAgent({remoteUrl:'https://relay.example.test',agentKey:env.WA_AGENT_KEY,agentId,dataDir:dir,catalogFile:file,...options},{log:()=>{},fetchImpl:async(url,o)=>{const body=JSON.parse(o.body);sent.push(!!body.tools);return broker.handle(request(new URL(url).pathname,body,o.headers));}});
+  writeFileSync(file,JSON.stringify([tool('status'),tool('brand_new_tool')]));
+  await make().shareCatalog();assert.deepEqual(sent,[false,true]);
+  assert.deepEqual((await list()).map(x=>x.name),['status','brand_new_tool']);
+  assert.ok(!db.raw.prepare('SELECT data FROM wa_relay_catalog').get().data.includes('brand_new_tool'),'stored encrypted');
+  // Restarting with the same list only compares the hash, and a second call in the same run sends nothing.
+  sent.length=0;const again=make();await again.shareCatalog();await again.shareCatalog();assert.deepEqual(sent,[false]);
+  // A standby, which may run an older version, never replaces the primary's list.
+  writeFileSync(file,JSON.stringify([tool('status')]));sent.length=0;
+  await make({failoverRole:'standby'}).shareCatalog();assert.deepEqual(sent,[]);assert.equal((await list()).length,2);
+  // The new tool is callable: it is queued instead of being refused as unknown.
+  assert.equal((await (await owner({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'no_such_tool',arguments:{}}})).json()).error.message,'Unknown tool');
+  assert.match((await (await owner({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'brand_new_tool',arguments:{}}})).json()).result.content[0].text,/offline/);
+});
+test('the relay refuses a bad or unauthorized tool list and falls back to its own',async t=>{
+  const {db,broker,env,owner,request,catalog}=fixture(t),agent=randomUUID();
+  const post=(body,secret=env.WA_AGENT_KEY)=>broker.handle(request('/api/whatsapp/agent/catalog',{agent,...body},{Authorization:'Bearer '+secret}));
+  const count=async()=>(await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json()).result.tools.length;
+  const good={name:'a',description:'x',inputSchema:{type:'object'}};
+  assert.equal((await post({tools:[good]},env.WA_CLIENT_KEY)).status,403,'an AI client key cannot change the list');
+  for(const tools of [[],'x',[{name:'a'}],[good,good],[{...good,name:'bad name'}],[{...good,description:'x'.repeat(1100000)}]])assert.equal((await post({tools})).status,400);
+  assert.equal(await count(),catalog.length);
+  assert.equal((await post({tools:[good]})).status,200);assert.equal(await count(),1);
+  db.raw.prepare("UPDATE wa_relay_catalog SET data='{}'").run();assert.equal(await count(),catalog.length,'unreadable: built-in list');
+});
+test('an older relay without this feature is left alone, and a failure is retried later without stopping requests',async()=>{
+  let status=404,calls=0;const clock={now:1e6};
+  const make=()=>new RemoteAgent({remoteUrl:'https://relay.example.test',agentKey:key(),agentId:randomUUID()},{log:()=>{},now:()=>clock.now,fetchImpl:async()=>{calls++;return Response.json({},{status});}});
+  const old=make();await old.shareCatalog();clock.now+=1e9;await old.shareCatalog();assert.equal(calls,1);
+  calls=0;status=500;const flaky=make();await flaky.shareCatalog();await flaky.shareCatalog();assert.equal(calls,1);clock.now+=11*60000;await flaky.shareCatalog();assert.equal(calls,2);
+});
 test('failover: phone starts serving within 5 s of the Mac going silent; the shared agent ID is never refused',async t=>{
   const {clock,phone,mac}=failoverPair(t);
   await mac.poll();

@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.2.1 — 2026-12-25
 
 ### Added
+- **New tools reach your AI apps without redeploying the hosted relay.** The primary device now sends its tool list to the relay when the list changes, and the relay stores it encrypted. Deploy `relay-worker` once more to get this; later tool changes then arrive by themselves. AI apps may need a new chat or a reconnect to notice them.
 - `RELAY_AUTO_UPDATE_MAJOR=true` lets automatic updates move to a new major version too (2.x to 3.x). Off by default.
 
 ### Fixed

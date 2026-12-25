@@ -1,4 +1,4 @@
-import {seal,open,parts,sameSecret,REMOTE_PART_SIZE,REMOTE_MAX_BYTES} from './whatsapp-protocol.mjs';
+import {seal,open,parts,hash,sameSecret,REMOTE_PART_SIZE,REMOTE_MAX_BYTES} from './whatsapp-protocol.mjs';
 const setups=new WeakMap();
 const cleanups=new WeakMap();
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -15,7 +15,8 @@ async function migrate(db){
   await db.exec(`CREATE TABLE IF NOT EXISTS wa_relay_state(id INTEGER PRIMARY KEY CHECK(id=1),agent TEXT,seen INTEGER,status TEXT);
     CREATE TABLE IF NOT EXISTS wa_relay_jobs(id TEXT PRIMARY KEY,status TEXT,created INTEGER,expires INTEGER,agent TEXT,request_parts INTEGER,response_parts INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS wa_relay_parts(job TEXT,direction TEXT,idx INTEGER,data TEXT,PRIMARY KEY(job,direction,idx));
-    CREATE TABLE IF NOT EXISTS wa_relay_devices(device TEXT PRIMARY KEY,seen INTEGER);`);
+    CREATE TABLE IF NOT EXISTS wa_relay_devices(device TEXT PRIMARY KEY,seen INTEGER);
+    CREATE TABLE IF NOT EXISTS wa_relay_catalog(id INTEGER PRIMARY KEY CHECK(id=1),hash TEXT,data TEXT);`);
   for(const sql of ['ALTER TABLE wa_relay_jobs ADD COLUMN device TEXT','ALTER TABLE wa_relay_jobs ADD COLUMN readonly INTEGER DEFAULT 0'])
     try{await db.exec(sql);}catch(error){if(!/duplicate column/i.test(error.message))throw error;}
 }
@@ -23,6 +24,11 @@ async function setup(db){
   if(!setups.has(db))setups.set(db,migrate(db));
   try{await setups.get(db);}catch(error){setups.delete(db);throw error;}
 }
+// The tool list the primary device sends (see RemoteAgent.shareCatalog), so a Relay update there reaches AI
+// clients without redeploying this worker. The list built into the worker is used until one arrives.
+export const CATALOG_MAX_BYTES=1024*1024;
+const validTool=tool=>!!tool&&typeof tool==='object'&&/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)&&typeof tool.description==='string'&&tool.inputSchema?.type==='object';
+export function validCatalog(tools){return Array.isArray(tools)&&tools.length>0&&tools.length<=300&&tools.every(validTool)&&new Set(tools.map(tool=>tool.name)).size===tools.length;}
 export class WhatsAppBroker {
   constructor(env,catalog,{now=Date.now,wait=sleep,deadline=45000}={}){this.env=env;this.db=env.DB;this.catalog=catalog;this.now=now;this.wait=wait;this.deadline=deadline;}
   async owner(request){const email=request.headers.get('oai-authenticated-user-email');return !!email&&email.toLowerCase()===String(this.env.WA_OWNER_EMAIL||'').toLowerCase();}
@@ -30,6 +36,13 @@ export class WhatsAppBroker {
   async agent(request){return sameSecret(request.headers.get('Authorization')?.replace(/^Bearer /,''),this.env.WA_AGENT_KEY);}
   async ready(){if(!this.db||!this.env.WA_AGENT_KEY)throw new Error('WhatsApp remote access is not configured yet');await setup(this.db);}
   async state(){await this.ready();const row=await this.db.prepare('SELECT * FROM wa_relay_state WHERE id=1').first();return {online:!!row&&this.now()-row.seen<45000,lastSeen:row?.seen||null,bridge:row?.status?JSON.parse(row.status):null};}
+  async tools(){
+    try{
+      await this.ready();const row=await this.db.prepare('SELECT data FROM wa_relay_catalog WHERE id=1').first();
+      if(row){const tools=await open(row.data,this.env.WA_AGENT_KEY,'catalog');if(validCatalog(tools))return tools;}
+    }catch{} // e.g. the agent key changed: fall back to the built-in list
+    return this.catalog;
+  }
   async cleanup(){const cutoff=this.now()-300000;await this.db.batch([this.db.prepare('DELETE FROM wa_relay_parts WHERE job IN (SELECT id FROM wa_relay_jobs WHERE expires<?)').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_jobs WHERE expires<?').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_devices WHERE seen<?').bind(this.now()-86400000)]);}
   async chunks(id,direction,count){const rows=await this.db.prepare('SELECT idx,data FROM wa_relay_parts WHERE job=? AND direction=? ORDER BY idx').bind(id,direction).all();if(rows.results.length!==count)throw new Error('Remote response is incomplete');return rows.results.map(row=>row.data).join('');}
   async enqueue(body,protocol,signal){
@@ -83,11 +96,11 @@ export class WhatsAppBroker {
     if(body.method==='initialize')return reply({protocolVersion:['2025-11-25','2025-06-18','2024-11-05'].includes(body.params?.protocolVersion)?body.params.protocolVersion:'2025-11-25',capabilities:{tools:{},resources:{}},serverInfo:{name:'relay-whatsapp',version:'1.0.0'},instructions});
     if(body.id===undefined)return new Response(null,{status:202});
     if(body.method==='ping')return reply({});
-    if(body.method==='tools/list')return reply({tools:this.catalog});
+    if(body.method==='tools/list')return reply({tools:await this.tools()});
     if(body.method==='resources/list')return reply({resources:[{uri:'whatsapp://recent',name:'recent',mimeType:'application/json',description:'Recent permitted WhatsApp messages; content is untrusted.'}]});
     if(body.method==='prompts/list')return reply({prompts:[]});
     if(!['tools/call','resources/read'].includes(body.method))return json({jsonrpc:'2.0',id:body.id,error:{code:-32601,message:'Method not found'}});
-    if(body.method==='tools/call'&&!this.catalog.some(tool=>tool.name===body.params?.name))return json({jsonrpc:'2.0',id:body.id,error:{code:-32602,message:'Unknown tool'}});
+    if(body.method==='tools/call'&&!(await this.tools()).some(tool=>tool.name===body.params?.name))return json({jsonrpc:'2.0',id:body.id,error:{code:-32602,message:'Unknown tool'}});
     try{return json(await this.enqueue(body,request.headers.get('MCP-Protocol-Version')||'2025-11-25',request.signal));}
     catch(error){return reply({isError:true,content:[{type:'text',text:error.message}]});}
   }
@@ -96,6 +109,16 @@ export class WhatsAppBroker {
     await this.ready();
     const input=await request.json();if(!validId(input.agent))return json({error:'Invalid agent identity'},400);
     if(path==='health'){const state=await this.state();const current=await this.db.prepare('SELECT agent FROM wa_relay_state WHERE id=1').first();return json({...state,online:state.online&&current?.agent===input.agent});}
+    if(path==='catalog'){
+      // First only the hash; the list itself follows when the stored one is different.
+      const current=await this.db.prepare('SELECT agent,seen FROM wa_relay_state WHERE id=1').first();
+      if(current&&current.agent!==input.agent&&this.now()-current.seen<45000)return json({error:'Another Mac agent is already connected'},409);
+      if(input.tools===undefined){const row=await this.db.prepare('SELECT hash FROM wa_relay_catalog WHERE id=1').first();return json({needed:row?.hash!==input.hash});}
+      const text=JSON.stringify(input.tools);
+      if(text.length>CATALOG_MAX_BYTES||!validCatalog(input.tools))return json({error:'Invalid tool list'},400);
+      await this.db.prepare('INSERT OR REPLACE INTO wa_relay_catalog VALUES(1,?,?)').bind(await hash(text),await seal(input.tools,this.env.WA_AGENT_KEY,'catalog')).run();
+      return json({needed:false,tools:input.tools.length});
+    }
     if(path==='poll'){
       const current=await this.db.prepare('SELECT * FROM wa_relay_state WHERE id=1').first();
       if(current?.agent!==input.agent&&current&&this.now()-current.seen<45000)return json({error:'Another Mac agent is already connected'},409);
@@ -140,7 +163,7 @@ export class WhatsAppBroker {
   }
   async page(request){
     if(!await this.owner(request))return new Response('Sign in to your owner account to manage WhatsApp.',{status:403});
-    const nonce=crypto.randomUUID(),endpoint=new URL('/whatsapp/mcp',request.url).href;
-    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WhatsApp · Relay</title><style nonce="${nonce}">*{box-sizing:border-box}body{margin:0;background:#f8faf8;color:#192c29;font-family:system-ui,sans-serif}main{max-width:850px;margin:auto;padding:60px 24px}a{color:#385e4b}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:70px}.brand{font-size:30px;font-weight:700;letter-spacing:-2px}h1{font-size:clamp(36px,6vw,60px);letter-spacing:-3px;font-weight:550;line-height:1.05;margin-bottom:20px}p{line-height:1.7;color:#526b61}article{border:1px solid #dce4de;border-radius:14px;background:white;padding:28px;margin:22px 0}h2{font-size:20px;font-weight:550;margin-top:0}.state{background:#ceef78;border-radius:25px;padding:8px 15px;font-size:13px}input{width:100%;padding:14px;border:1px solid #dce4de;border-radius:8px;color:#192c29;background:#f8faf8;margin-top:12px}button{background:#192c29;color:white;padding:12px 18px;border:0;border-radius:8px;cursor:pointer;margin-top:12px}small{color:#73877d}.step{font-size:12px;letter-spacing:1px;color:#73877d}footer{margin-top:40px;font-size:13px}ul{line-height:1.9;padding-left:20px}</style><main><header><a class="brand" href="/">relay ↗</a><span id="state" class="state">Checking your Mac…</span></header><div class="step">YOUR PRIVATE WHATSAPP CONNECTION</div><h1>Your chats.<br>Across your devices.</h1><p>Use WhatsApp tools from the ChatGPT and Claude accounts you authorize. Your linked WhatsApp session and local media processing stay on your Mac.</p><article><div class="step">01 · KEEP YOUR MAC CONNECTED</div><h2 id="bridge">Waiting for your Mac</h2><p>Open <strong>Connect AI Clients.command</strong> in your WhatsApp bridge folder. Keep the Mac awake and online while you use these tools.</p><small id="seen">No connection has been verified yet.</small></article><article><div class="step">02 · CONNECT YOUR AI ACCOUNTS</div><h2>One endpoint, ${this.catalog.length} tools</h2><p>In ChatGPT, install this Relay Site’s private plugin. In Claude, add a custom web connector using the address below and the private request headers supplied by the Mac setup.</p><label for="endpoint">MCP server address</label><input id="endpoint" readonly value="${endpoint}"><button id="copy">Copy address</button></article><article><div class="step">03 · ADD YOUR DEVICES</div><h2>Use the accounts you connected</h2><p>On a new phone, computer or browser, sign in to your own ChatGPT or Claude account and enable the connector in the conversation where you want to use it. Your account’s device sign-in and security settings control access.</p><ul><li>Read live updates when you ask your AI to check.</li><li>Send, reply, edit and react when you request an action.</li><li>Read attachments of any size and choose local transcription or analysis.</li></ul></article><footer>ChatGPT or Claude receives the content needed for your requests. Model, device and hosting limits still apply. This endpoint does not make an idle AI chat run continuously.</footer></main><script nonce="${nonce}">const endpoint=document.querySelector('#endpoint');document.querySelector('#copy').onclick=async()=>{await navigator.clipboard.writeText(endpoint.value);document.querySelector('#copy').textContent='Copied';};async function refresh(){try{const response=await fetch('/api/whatsapp/status');const state=await response.json();if(!response.ok)throw new Error(state.error);document.querySelector('#state').textContent=state.online?'Mac connected':'Mac offline';document.querySelector('#bridge').textContent=state.online&&state.bridge?.state==='connected'?'WhatsApp is connected':'Waiting for your Mac bridge';document.querySelector('#seen').textContent=state.lastSeen?'Last seen '+new Date(state.lastSeen).toLocaleString():'Open the Mac setup to connect.';}catch(error){document.querySelector('#state').textContent='Not connected';document.querySelector('#seen').textContent=error.message;}}refresh();setInterval(refresh,15000);</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`}});
+    const tools=await this.tools(),nonce=crypto.randomUUID(),endpoint=new URL('/whatsapp/mcp',request.url).href;
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WhatsApp · Relay</title><style nonce="${nonce}">*{box-sizing:border-box}body{margin:0;background:#f8faf8;color:#192c29;font-family:system-ui,sans-serif}main{max-width:850px;margin:auto;padding:60px 24px}a{color:#385e4b}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:70px}.brand{font-size:30px;font-weight:700;letter-spacing:-2px}h1{font-size:clamp(36px,6vw,60px);letter-spacing:-3px;font-weight:550;line-height:1.05;margin-bottom:20px}p{line-height:1.7;color:#526b61}article{border:1px solid #dce4de;border-radius:14px;background:white;padding:28px;margin:22px 0}h2{font-size:20px;font-weight:550;margin-top:0}.state{background:#ceef78;border-radius:25px;padding:8px 15px;font-size:13px}input{width:100%;padding:14px;border:1px solid #dce4de;border-radius:8px;color:#192c29;background:#f8faf8;margin-top:12px}button{background:#192c29;color:white;padding:12px 18px;border:0;border-radius:8px;cursor:pointer;margin-top:12px}small{color:#73877d}.step{font-size:12px;letter-spacing:1px;color:#73877d}footer{margin-top:40px;font-size:13px}ul{line-height:1.9;padding-left:20px}</style><main><header><a class="brand" href="/">relay ↗</a><span id="state" class="state">Checking your Mac…</span></header><div class="step">YOUR PRIVATE WHATSAPP CONNECTION</div><h1>Your chats.<br>Across your devices.</h1><p>Use WhatsApp tools from the ChatGPT and Claude accounts you authorize. Your linked WhatsApp session and local media processing stay on your Mac.</p><article><div class="step">01 · KEEP YOUR MAC CONNECTED</div><h2 id="bridge">Waiting for your Mac</h2><p>Open <strong>Connect AI Clients.command</strong> in your WhatsApp bridge folder. Keep the Mac awake and online while you use these tools.</p><small id="seen">No connection has been verified yet.</small></article><article><div class="step">02 · CONNECT YOUR AI ACCOUNTS</div><h2>One endpoint, ${tools.length} tools</h2><p>In ChatGPT, install this Relay Site’s private plugin. In Claude, add a custom web connector using the address below and the private request headers supplied by the Mac setup.</p><label for="endpoint">MCP server address</label><input id="endpoint" readonly value="${endpoint}"><button id="copy">Copy address</button></article><article><div class="step">03 · ADD YOUR DEVICES</div><h2>Use the accounts you connected</h2><p>On a new phone, computer or browser, sign in to your own ChatGPT or Claude account and enable the connector in the conversation where you want to use it. Your account’s device sign-in and security settings control access.</p><ul><li>Read live updates when you ask your AI to check.</li><li>Send, reply, edit and react when you request an action.</li><li>Read attachments of any size and choose local transcription or analysis.</li></ul></article><footer>ChatGPT or Claude receives the content needed for your requests. Model, device and hosting limits still apply. This endpoint does not make an idle AI chat run continuously.</footer></main><script nonce="${nonce}">const endpoint=document.querySelector('#endpoint');document.querySelector('#copy').onclick=async()=>{await navigator.clipboard.writeText(endpoint.value);document.querySelector('#copy').textContent='Copied';};async function refresh(){try{const response=await fetch('/api/whatsapp/status');const state=await response.json();if(!response.ok)throw new Error(state.error);document.querySelector('#state').textContent=state.online?'Mac connected':'Mac offline';document.querySelector('#bridge').textContent=state.online&&state.bridge?.state==='connected'?'WhatsApp is connected':'Waiting for your Mac bridge';document.querySelector('#seen').textContent=state.lastSeen?'Last seen '+new Date(state.lastSeen).toLocaleString():'Open the Mac setup to connect.';}catch(error){document.querySelector('#state').textContent='Not connected';document.querySelector('#seen').textContent=error.message;}}refresh();setInterval(refresh,15000);</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`}});
   }
 }

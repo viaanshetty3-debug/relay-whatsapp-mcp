@@ -88,12 +88,13 @@ test('npm pack: only source, scripts and docs; never .env, sessions, keys or tes
   const out = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'],
     { cwd: repo, encoding: 'utf8', shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'ignore'] });
   const files = JSON.parse(out)[0].files.map(f => f.path.replace(/\\/g, '/'));
+  const catalog = 'relay-worker/src/lib/whatsapp-tools.json'; // the tool list the primary sends to the hosted relay
   for (const required of ['package.json', 'README.md', 'LICENSE', 'bin/relay-whatsapp-mcp.mjs', 'src/stdio.js', 'src/main.js', 'src/paths.js',
-    'setup.mjs', 'scripts/relay-service.mjs', 'scripts/child-watchdog.mjs', 'scripts/macos/whatsapp-relay.plist', 'public/index.html', '.env.example']) {
+    'setup.mjs', 'scripts/relay-service.mjs', 'scripts/child-watchdog.mjs', 'scripts/macos/whatsapp-relay.plist', 'public/index.html', '.env.example', catalog]) {
     assert.ok(files.includes(required), 'missing ' + required);
   }
   const forbidden = /(^|\/)(\.env($|\.(?!example$))|data\/|demo-data\/|auth|node_modules\/|test\/|\.secrets\.json$|.*\.sqlite|.*\.db$|owner-token|remote-link\.json|\.proxy-key|.*\.pem$|.*\.key$|\.git\/|relay-worker\/|claude-proxy\/|CONTINUE-ON-MAC)/;
-  const leaked = files.filter(f => forbidden.test(f));
+  const leaked = files.filter(f => f !== catalog && forbidden.test(f));
   assert.deepEqual(leaked, [], 'must never be packed');
 });
 
