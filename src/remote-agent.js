@@ -2,7 +2,7 @@
 import { readFileSync,writeFileSync,existsSync,mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { open,seal,parts,REMOTE_MAX_BYTES } from './remote-protocol.js';
+import { open,seal,parts,hash,REMOTE_MAX_BYTES } from './remote-protocol.js';
 import { loadEnv,defaultDataDir } from './paths.js';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 // Failover between two devices that are SEPARATE WhatsApp linked devices and
@@ -19,6 +19,10 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 // LONG_POLL_MS, so lastSeen moves every ~2 s plus network time; SILENT_MS and
 // PROBE_MS are sized above that so a working primary never looks silent.
 export const FAILOVER_POLL_MS=750,FAILOVER_WATCH_MS=750,FAILOVER_SILENT_MS=4000,FAILOVER_SETTLE_MS=500,FAILOVER_PROBE_MS=3000,FAILOVER_RECHECK_MS=15000,LONG_POLL_MS=2000;
+// The tool list for remote AI clients ships with every release. The primary sends it to the hosted relay when
+// it differs from what the relay has, so new tools appear without redeploying the relay.
+const catalogFile=new URL('../relay-worker/src/lib/whatsapp-tools.json',import.meta.url);
+export const CATALOG_RETRY_MS=10*60000;
 export function compactMediaResponse(response){
   if(!response?.result?.content)return response;
   const content=response.result.content;
@@ -57,6 +61,21 @@ export class RemoteAgent {
         :'Relay request failed ('+response.status+'). Check RELAY_REMOTE_URL and that RELAY_AGENT_KEY matches the relay\'s WA_AGENT_KEY.';
       const error=new Error(message);error.status=response.status;throw error;
     }return response.json();
+  }
+  // Never throws: requests must keep flowing even when this fails.
+  async shareCatalog(){
+    if(this.catalogShared||this.role!=='primary'||this.now()<(this.catalogRetryAt||0))return;
+    this.catalogRetryAt=this.now()+CATALOG_RETRY_MS;
+    try{
+      const tools=JSON.parse(readFileSync(this.settings.catalogFile||catalogFile,'utf8')),id=await hash(JSON.stringify(tools));
+      if((await this.remoteRequest('catalog',{agent:this.settings.agentId,hash:id})).needed){
+        await this.remoteRequest('catalog',{agent:this.settings.agentId,hash:id,tools});this.log('Sent the updated tool list ('+tools.length+' tools) to the relay.');
+      }
+      this.catalogShared=true;
+    }catch(error){
+      if(error.status===404)this.catalogShared=true; // an older relay keeps its built-in list
+      else if(!this.abort.signal.aborted)this.log('Could not send the tool list to the relay; trying again later. '+error.message);
+    }
   }
   health(){return this.remoteRequest('health',{agent:this.settings.agentId});}
   // Primary: WhatsApp connected here for FAILOVER_SETTLE_MS.
@@ -155,6 +174,7 @@ export class RemoteAgent {
         serving=false;waitingLogged=true;await this.sleep(500);continue;
       }
       if(!serving){serving=true;waitingLogged=false;this.log('This device is now serving AI requests.');}
+      this.shareCatalog();
       try{await this.poll();if(errors)this.log('Remote relay reconnected.');errors=0;await this.sleep(this.longPoll?0:FAILOVER_POLL_MS);}
       catch(error){if(this.abort.signal.aborted)break;errors++;if(errors===1)this.log(error.message);await this.sleep(Math.min(5000,500*2**Math.min(errors,3)));}
     }
