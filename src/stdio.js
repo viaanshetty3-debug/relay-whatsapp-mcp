@@ -38,7 +38,7 @@ for(const t of definitions)server.registerTool(t.name,{description:t.description
 async function approve(name,body){
   const a=body.approval,post=(path,data,ms)=>fetch(endpoint+'/api/send-approvals/'+encodeURIComponent(a.id)+'/'+path,{method:'POST',headers:{Authorization:'Bearer '+bearer(),'Content-Type':'application/json'},body:JSON.stringify({key:a.key,...data}),signal:AbortSignal.timeout(ms)}).then(async r=>{const out=await r.json();if(!r.ok)throw new Error(out.error||'Bridge request failed');return out;});
   let outcome;
-  if(server.server.getClientCapabilities()?.elicitation){
+  if(server.server.getClientCapabilities()?.elicitation&&a.fitsCard!==false){
     try{
       const answer=await server.server.elicitInput({mode:'form',message:a.message,requestedSchema:{type:'object',properties:{}}},{timeout:Math.max(1000,Date.parse(a.expiresAt)-Date.now())});
       outcome=await post('card',{action:answer?.action==='accept'?'accept':'cancel'},60000);

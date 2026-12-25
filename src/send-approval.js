@@ -84,21 +84,23 @@ async function describe(bridge, name, a) {
   return show;
 }
 
+// The AI app draws this one itself. Claude shows it as one paragraph of plain text, at most 4,000 characters, so it is
+// short, reads well without its line breaks, and names the recipient before any text that someone else wrote.
+export const CARD_TEXT_MAX = 4000;
+const VERBS = { send_message: 'Send this message', send_media: 'Send this file', send_voice_note: 'Send this voice note', send_contact: 'Send this contact card', create_poll: 'Send this poll',
+  send_event: 'Send this event invitation', forward_message: 'Forward this message', schedule_message: 'Schedule this message', edit_message: 'Change your message', choose_option: 'Send this choice', react_message: 'Send this reaction' };
 export function cardText(card) {
-  const r = card.to, lines = [card.title, '', 'To: ' + r.name, 'Number: ' + r.number];
-  if (card.profile) lines.push('From profile: ' + oneLine(card.profile));
-  if (card.show.from) lines.push('Forwarded from: ' + card.show.from.name + ' (' + card.show.from.number + ')');
-  if (card.show.when) lines.push('When: ' + oneLine(card.show.when));
-  if (card.show.message) lines.push('Message being changed: ' + oneLine(card.show.message));
-  if (card.show.file) {
-    const f = card.show.file;
-    lines.push('File: ' + oneLine(f.name) + ' (' + oneLine(f.type) + (f.bytes !== undefined ? ', ' + f.bytes.toLocaleString('en-US') + ' bytes' : '') + ')');
-    if (f.sha256) lines.push('File fingerprint (SHA-256): ' + f.sha256.slice(0, 16) + '…');
-  }
-  if (card.show.note) lines.push(card.show.note);
-  if (card.show.text !== undefined) lines.push('', card.show.file ? 'Caption, exactly as it will be sent:' : 'Exactly as it will be sent:', card.show.text);
-  lines.push('', 'Accept sends it now. Decline cancels it. This card works once and expires in 5 minutes.');
-  return lines.join('\n');
+  const r = card.to, s = card.show, about = [], lines = [(VERBS[card.tool] || 'Send this') + ' to ' + r.name + ' (' + r.number + ')?'];
+  if (s.when) about.push('Goes out: ' + oneLine(s.when) + '.');
+  if (card.profile) about.push('From your profile: ' + oneLine(card.profile) + '.');
+  if (s.from) about.push('Forwarded from: ' + s.from.name + ' (' + s.from.number + ').');
+  if (s.message) about.push('Message being changed: ' + oneLine(s.message) + '.');
+  if (s.file) about.push('File: ' + oneLine(s.file.name) + ' (' + oneLine(s.file.type) + (s.file.bytes !== undefined ? ', ' + s.file.bytes.toLocaleString('en-US') + ' bytes' : '') + ').');
+  if (s.note) about.push(s.note + '.');
+  if (about.length) lines.push(about.join('\n'));
+  if (s.text !== undefined) lines.push((s.file ? 'Caption: ' : '') + '“' + s.text + '”');
+  lines.push('Accept sends it now, once. Decline cancels it. Expires in 5 minutes.');
+  return lines.join('\n\n');
 }
 
 // Returned by a sending tool while the owner's answer is outstanding.
@@ -108,6 +110,8 @@ export class ApprovalNeeded {
   get key() { return this.record.key; }
   get card() { return this.record.card; }
   get message() { return cardText(this.record.card); }
+  // Too long for the app to show in full: the owner reads and approves it on the dashboard instead.
+  get fitsCard() { return this.message.length <= CARD_TEXT_MAX; }
   awaiting() {
     return { status: 'awaiting_approval', approvalId: this.record.id, to: this.record.card.to.name, expiresAt: new Date(this.record.expires).toISOString(),
       note: 'Not sent yet. The owner approves sends: Relay sends this as soon as the owner presses Send on the Relay dashboard, then reports it in wait_updates (type send_approval). Do not send it again.' };
@@ -144,7 +148,7 @@ export class SendApprovals {
     const id = randomUUID(), created = this.now();
     const record = { id, key: randomBytes(24).toString('base64url'), name, args: { ...args }, profile: profile.id, chat,
       digest: digestOf(profile.id, name, input, show.file?.sha256), created, expires: created + this.ttl, state: 'pending',
-      card: { title: TITLES[name], to, profile: (this.router.profiles.all?.().length || 1) > 1 ? profile.name : undefined, show } };
+      card: { tool: name, title: TITLES[name], to, profile: (this.router.profiles.all?.().length || 1) > 1 ? profile.name : undefined, show } };
     this.sweep(); this.records.set(id, record);
     return new ApprovalNeeded(this, record);
   }
@@ -254,6 +258,7 @@ export function mrtrCards({ now = Date.now } = {}) {
       const card = async () => {
         let needed;
         try { needed = await router.approvals.request(name, args, profile); } catch (e) { return fail(e.message); }
+        if (!needed.fitsCard) return reply({ content: [{ type: 'text', text: JSON.stringify({ ...needed.awaiting(), note: 'Not sent yet. This message is too long to show in full on a card here, so the owner approves it on the Relay dashboard (Send approvals). Do not send it again.' }) }] });
         return reply({ resultType: 'input_required',
           inputRequests: { [CARD_KEY]: { method: 'elicitation/create', params: { mode: 'form', message: needed.message, requestedSchema: { type: 'object', properties: {} } } } },
           requestState: seal({ id: needed.id, who: principal, exp: needed.record.expires }) });

@@ -32,7 +32,7 @@ export function validCatalog(tools){return Array.isArray(tools)&&tools.length>0&
 // The in-chat Send card (the bridge's src/send-card.js serves the card itself): offered while the owner has send approval
 // on, except to apps that say they show elicitation cards. A test keeps these in step with the bridge.
 export const SEND_TOOLS=['send_message','send_media','send_voice_note','send_contact','create_poll','send_event','forward_message','schedule_message','edit_message','choose_option','react_message'];
-const CARD_URI='ui://relay/send-card.html';
+const CARD_URI='ui://relay/send-card-2.html';
 const CARD_TOOL={name:'answer_send_card',description:'Used only by the buttons on the Send card, with a key that only the card has. An assistant cannot use it: the owner decides.',inputSchema:{type:'object',properties:{id:{type:'string',maxLength:100},key:{type:'string',maxLength:100},action:{type:'string',enum:['send','cancel','status']}},required:['id','key','action']},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true},_meta:{ui:{visibility:['app']},'openai/widgetAccessible':true}};
 export class WhatsAppBroker {
   constructor(env,catalog,{now=Date.now,wait=sleep,deadline=45000}={}){this.env=env;this.db=env.DB;this.catalog=catalog;this.now=now;this.wait=wait;this.deadline=deadline;}

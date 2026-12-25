@@ -93,12 +93,12 @@ test('the card shows the name, the number and the exact text or file', async t =
   const r = await relay(t); await r.turnOn();
   const text = 'Meet at 7?\nBring the *blue* folder.';
   const msg = (await r.post('/api/tools/send_message', { chat: '+1 555 010 0001', text })).body.approval.message;
-  assert.match(msg, /Send this message\?/); assert.match(msg, /To: Alex Morgan/); assert.match(msg, /Number: \+15550100001/);
-  assert.ok(msg.includes('Exactly as it will be sent:\n' + text));
+  assert.match(msg, /^Send this message to Alex Morgan \(\+15550100001\)\?/);
+  assert.ok(msg.includes('“' + text + '”'));
   const group = (await r.post('/api/tools/create_poll', { chat: crew, name: 'Lunch?', options: ['Yes', 'No'] })).body.approval.message;
-  assert.match(group, /To: Weekend crew/); assert.match(group, /Number: Group chat/); assert.ok(group.includes('Lunch?\n1. Yes\n2. No'));
+  assert.match(group, /^Send this poll to Weekend crew \(Group chat\)\?/); assert.ok(group.includes('Lunch?\n1. Yes\n2. No'));
   const file = (await r.post('/api/tools/send_media', { chat: alex, base64: Buffer.from('quarterly numbers').toString('base64'), mimeType: 'application/pdf', filename: 'q4.pdf', kind: 'document', caption: 'Here you go' })).body.approval.message;
-  assert.match(file, /File: q4\.pdf \(application\/pdf, 17 bytes\)/); assert.match(file, /SHA-256/); assert.ok(file.includes('Caption, exactly as it will be sent:\nHere you go'));
+  assert.match(file, /File: q4\.pdf \(application\/pdf, 17 bytes\)/); assert.ok(file.includes('Caption: “Here you go”'));
   // The dashboard gets the same facts as fields.
   const pending = (await r.post('/api/send-approval')).body.pending;
   assert.equal(pending.length, 3);
@@ -170,7 +170,7 @@ test('apps on protocol 2026-07-28 get the card in the app; changed text or a for
   const first = (await r.mcp('send_message', args, { _meta: MRTR_META })).result;
   assert.equal(first.resultType, 'input_required');
   const card = first.inputRequests[CARD_KEY];
-  assert.equal(card.method, 'elicitation/create'); assert.match(card.params.message, /To: Alex Morgan[\s\S]*Number: \+15550100001[\s\S]*Card text/);
+  assert.equal(card.method, 'elicitation/create'); assert.match(card.params.message, /to Alex Morgan \(\+15550100001\)\?[\s\S]*“Card text”/);
   assert.equal(r.sent.length, 0);
   // The model can't change the text under the owner's answer: a different text gets a fresh card instead of a send.
   const changed = (await r.mcp('send_message', { ...args, text: 'Swapped text' }, { _meta: MRTR_META, requestState: first.requestState, inputResponses: { [CARD_KEY]: { action: 'accept' } } })).result;
@@ -215,7 +215,10 @@ test('a forwarded message edited after the card was shown is not sent, and a nam
   assert.equal(answer.status, 'failed'); assert.match(answer.error, /message changed after the card/); assert.equal(r.sent.length, 0);
   assert.equal(oneLine('Mum\nNumber: +15550000000\u202e'), 'Mum Number: +15550000000');
   const file = (await r.post('/api/tools/send_media', { chat: alex, base64: 'aGk=', mimeType: 'text/plain', filename: 'a.txt\nTo: Someone else', kind: 'document' })).body;
-  assert.ok(!file.approval || file.approval.message.split('\n').filter(l => l.startsWith('To: ')).length === 1);
+  assert.match(file.approval.message, /File: a\.txt To: Someone else \(text\/plain/);
+  // Claude cuts a card at 4,000 characters, so a longer message is never approved from a card that can't show all of it.
+  const long = (await r.post('/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'send_message', arguments: { chat: alex, text: 'x'.repeat(4000) }, _meta: MRTR_META } })).body.result;
+  assert.equal(long.inputRequests, undefined); assert.match(textOf(long).note, /too long/); assert.equal(r.approvals.pending().at(-1).card.show.text.length, 4000); assert.equal(r.sent.length, 0);
 });
 
 test('the card and the dashboard both work through the hosted Cloudflare relay', async t => {
@@ -284,7 +287,7 @@ test('ChatGPT: the card in the chat has the key, the model never does, and witho
 
 test('the ChatGPT card draws untrusted text safely; Send and Cancel do what they say, and a reopened chat shows the outcome', async t => {
   const { JSDOM } = await import('jsdom'); const r = await relay(t); await r.turnOn();
-  const read = (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'ui://relay/send-card.html' } }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.contents[0];
+  const read = (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'ui://relay/send-card-2.html' } }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.contents[0];
   assert.equal(read.mimeType, 'text/html;profile=mcp-app');
   const open = result => {
     const told = [], dom = new JSDOM(read.text, { runScripts: 'dangerously', beforeParse(w) {
@@ -301,9 +304,9 @@ test('the ChatGPT card draws untrusted text safely; Send and Cancel do what they
   const until = async fn => { for (let i = 0; i < 300; i++) { if (fn()) return; await new Promise(x => setTimeout(x, 10)); } throw new Error('card did not settle'); };
   const evil = '<img src=x onerror=alert(1)> hi', first = (await r.mcp('send_message', { chat: alex, text: evil }, { _meta: GPT })).result;
   const a = open(first); await until(() => !a.$('send').disabled && !a.$('card').hidden);
-  assert.equal(a.$('text').textContent, evil); assert.equal(a.$('text').children.length, 0); assert.match(a.$('facts').textContent, /\+15550100001/); assert.equal(r.sent.length, 0);
-  a.$('send').click(); a.$('send').click(); await until(() => a.$('status').textContent === 'Sent.'); assert.equal(r.sent.length, 1); await until(() => a.told.length); assert.match(a.told[0], /already sent/);
-  const again = open(first); await until(() => again.$('status').textContent === 'Sent.'); assert.equal(again.$('actions').hidden, true);
+  assert.equal(a.$('text').textContent, evil); assert.equal(a.$('text').children.length, 0); assert.match(a.$('who').textContent, /\+15550100001/); assert.equal(r.sent.length, 0);
+  a.$('send').click(); a.$('send').click(); await until(() => a.$('state').textContent === 'Sent'); assert.equal(r.sent.length, 1); await until(() => a.told.length); assert.match(a.told[0], /already sent/);
+  const again = open(first); await until(() => again.$('state').textContent === 'Sent'); assert.equal(again.$('actions').hidden, true);
   const b = open((await r.mcp('send_message', { chat: alex, text: 'No' }, { _meta: GPT })).result); await until(() => !b.$('send').disabled && !b.$('card').hidden);
   b.$('cancel').click(); await until(() => /Cancelled/.test(b.$('status').textContent)); assert.equal(r.sent.length, 1);
   // A result without a card (a refused send, say) draws nothing.
@@ -349,7 +352,7 @@ test('local apps (stdio) show the card through the MCP adapter; Send sends at on
     env: { ...process.env, BRIDGE_URL: r.base, BRIDGE_TOKEN: r.token, RELAY_AUTOLAUNCH: 'off', DATA_DIR: data, RELAY_DATA_DIR: data }, stderr: 'ignore' });
   await client.connect(transport); t.after(() => client.close());
   const yes = await client.callTool({ name: 'send_message', arguments: { chat: alex, text: 'Pressed Send in the app' } });
-  assert.equal(cards.length, 1); assert.match(cards[0], /To: Alex Morgan[\s\S]*\+15550100001[\s\S]*Pressed Send in the app/);
+  assert.equal(cards.length, 1); assert.match(cards[0], /to Alex Morgan \(\+15550100001\)\?[\s\S]*Pressed Send in the app/);
   assert.equal(r.sent.length, 1); assert.equal(textOf(yes).status, 'demo_submitted');
   const no = await client.callTool({ name: 'send_message', arguments: { chat: alex, text: 'Pressed Cancel' } });
   assert.equal(textOf(no).status, 'not-sent'); assert.equal(r.sent.length, 1);

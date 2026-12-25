@@ -20,16 +20,19 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const STATUS = { sent: 'Sent.', not_sent: 'Cancelled. Nothing was sent.', expired: 'This approval expired. Nothing was sent.', failed: 'Relay could not send it' };
 function item(a) {
   const box = el('article', 'approval-item'), card = a.card, facts = el('dl', 'approval-facts');
-  box.append(el('h3', '', card.title));
+  const who = el('div', 'approval-who'), names = el('div');
+  const face = el('div', 'approval-face', card.to.group ? '#' : /^\p{L}/u.test(card.to.name) && card.to.name !== 'No saved name' ? Array.from(card.to.name)[0].toUpperCase() : '?');
+  face.setAttribute('aria-hidden', 'true');
+  names.append(el('div', 'approval-name', card.to.name), el('div', 'approval-number', card.to.number)); who.append(face, names);
+  box.append(el('h3', '', card.title), who);
   const fact = (k, v) => { if (v !== undefined && v !== null && v !== '') facts.append(el('dt', '', k), el('dd', '', v)); };
-  fact('To', card.to.name); fact('Number', card.to.number); fact('Profile', card.profile);
-  if (card.show.from) fact('Forwarded from', card.show.from.name + ' (' + card.show.from.number + ')');
-  fact('When', card.show.when); fact('Message being changed', card.show.message);
   if (card.show.file) fact('File', card.show.file.name + ' (' + card.show.file.type + (card.show.file.bytes !== undefined ? ', ' + card.show.file.bytes.toLocaleString() + ' bytes' : '') + ')');
-  fact('Note', card.show.note);
-  box.append(facts);
+  fact('Profile', card.profile);
+  if (card.show.from) fact('Forwarded from', card.show.from.name + ' (' + card.show.from.number + ')');
+  fact('When', card.show.when); fact('Message being changed', card.show.message); fact('Note', card.show.note);
   if (card.show.text !== undefined) box.append(el('pre', 'approval-text', card.show.text));
-  const send = el('button', 'button', 'Send'), cancel = el('button', 'quiet', 'Cancel'), out = el('p', 'approval-expiry', 'Expires ' + new Date(a.expiresAt).toLocaleTimeString());
+  if (facts.children.length) box.append(facts);
+  const send = el('button', 'approval-send', 'Send'), cancel = el('button', 'approval-cancel', 'Cancel'), out = el('p', 'approval-expiry', 'Waiting for you · Expires ' + new Date(a.expiresAt).toLocaleTimeString());
   out.setAttribute('role', 'status');
   const act = path => run(async () => {
     send.disabled = cancel.disabled = true;
@@ -38,8 +41,8 @@ function item(a) {
     setTimeout(load, 2500);
   });
   send.addEventListener('click', act('send')); cancel.addEventListener('click', act('cancel'));
-  const actions = el('div', 'approval-actions'); actions.append(send, cancel);
-  box.append(actions, out); box.dataset.id = a.id;
+  const actions = el('div', 'approval-actions'); actions.append(out, cancel, send);
+  box.append(actions); box.dataset.id = a.id;
   return box;
 }
 let shown = '';

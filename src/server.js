@@ -171,7 +171,7 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   app.post('/api/tools/:name',async(q,r)=>{
     const result=await q.space.router.call(q.params.name,q.body || {},typeof q.query.profile==='string'?q.query.profile:undefined,q.get('x-relay-client')==='dashboard'?{owner:OWNER}:{});
     // A send waiting for the owner: older adapters show `result`; current ones use `approval` to show the card.
-    if(result instanceof ApprovalNeeded)return r.json({result:result.awaiting(),approval:{id:result.id,key:result.key,message:result.message,expiresAt:new Date(result.record.expires).toISOString()}});
+    if(result instanceof ApprovalNeeded)return r.json({result:result.awaiting(),approval:{id:result.id,key:result.key,message:result.message,fitsCard:result.fitsCard,expiresAt:new Date(result.record.expires).toISOString()}});
     r.json({result});
   });
   app.get('/api/media/:fileId',(q,r,next)=>{try{const entry=pick(q).mediaFile(q.params.fileId);if(!entry.complete)throw new Error('Upload is incomplete');r.set('Content-Type',entry.mimeType);r.sendFile(entry.path,error=>{if(error)next(error);});}catch(error){next(error);}});
