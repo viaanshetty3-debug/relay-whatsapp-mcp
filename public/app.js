@@ -594,7 +594,7 @@ $('#vl-list').addEventListener('click',guarded(async e=>{
   else if(action==='remove'){if(!confirm('Remove this voice from this computer? You can download it again later.'))return;await api('/api/voices/remove',{id:row.dataset.id});vl.key='';await vlLoad();}
 }));
 $('#file-input').addEventListener('change',guarded(async()=>{
-  const file=$('#file-input').files[0];$('#file-input').value='';if(!file||!selected)return;if(file.size>500*1024*1024)throw new Error('Choose an attachment up to 500 MB');
+  const file=$('#file-input').files[0];$('#file-input').value='';if(!file||!selected)return;
   const chat=selected,caption=$('#message-input').value;if(!confirm(`Send ${file.name} to ${name(chat)}?`))return;
   const mime=file.type||'application/octet-stream',category=mime.split('/')[0],kind=['image','video','audio'].includes(category)?category:'document';
   const upload=await tool('create_media_upload',{chat,sizeBytes:file.size,mimeType:mime,filename:file.name});

@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { mountOAuth } from './oauth.js';
 import { mountAccounts } from './accounts.js';
 import { mcpServer } from './tools.js';
+import { alertChats, setAlertChats, ALERT_CHATS } from './activity.js';
 import { Profiles } from './profiles.js';
 import { Spaces } from './spaces.js';
 import { createCloud } from './cloud.js';
@@ -90,6 +91,9 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   app.post('/api/chatgpt/off',firstAccount,async(_q,r)=>r.json(await chatgpt.off()));
   app.post('/api/chatgpt/approve/:id',firstAccount,(q,r)=>r.json(chatgpt.approve(q.params.id,q.space)));
   app.post('/api/chatgpt/deny/:id',firstAccount,(q,r)=>r.json(chatgpt.deny(q.params.id)));
+  // Activity alerts: only the owner picks the chats (dashboard, /activity-alerts.html); the AI's tool can only read and acknowledge.
+  app.get('/api/activity-alerts',(q,r)=>{const b=pick(q);r.json({chats:alertChats(b.store),limit:ALERT_CHATS,readOnly:Boolean(b.config.readOnly)});});
+  app.post('/api/activity-alerts',(q,r)=>r.json(setAlertChats(pick(q),q.body?.chats)));
   app.get('/api/profiles',(q,r)=>r.json(q.space.profiles.list()));
   app.post('/api/profiles',(q,r)=>r.status(201).json(q.space.profiles.create(q.body?.name)));
   app.post('/api/profiles/:id/rename',(q,r)=>r.json(q.space.profiles.rename(q.params.id,q.body?.name)));

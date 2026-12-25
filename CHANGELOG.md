@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0 — 2026-12-25
+
+### Added
+- **Five inbox helpers (64 → 69 tools):** `suggest_reply_from_history`, `follow_up`, `draft_updates`, `task_row_from_message` and `activity_alerts`. None of them send, schedule or mark anything read, and all follow `ALLOWED_CHATS`.
+- **Activity alerts page** on the dashboard: only the owner picks which chats raise alerts; the AI can only read and acknowledge them.
+
+### Changed
+- **No attachment size limit of Relay's own.** The 500 MB cap is gone (WhatsApp's limits still apply). Relay checks free disk space instead and keeps 256 MB spare, also when several uploads run at once. Set `RELAY_MEDIA_LIMIT_MB` for a limit of your own.
+- **Hosted relay: about two thirds fewer database writes.** Idle polls no longer record each device's time, so a Mac plus a standby stay well inside Cloudflare's free 100,000 writes a day. Failover timing is unchanged. Redeploy `relay-worker` to get this and the new tools.
+
+### Fixed
+- Two tests that failed depending on the time of day or a slow machine.
+
 ## 2.1.2 — 2026-12-25
 
 ### Changed

@@ -1,6 +1,28 @@
 // Public attachment metadata and MCP content. Never expose WhatsApp media keys or CDN URLs.
 export const MEDIA_KINDS={imageMessage:'image',videoMessage:'video',ptvMessage:'video',audioMessage:'audio',documentMessage:'document',stickerMessage:'sticker'};
-export const MEDIA_LIMIT=500*1024*1024;
+// Relay sets no attachment size limit of its own: files of any size are streamed to disk and moved in chunks, and
+// WhatsApp's own limits still apply. RELAY_MEDIA_LIMIT_MB sets a limit if you want one. Free disk space is checked instead.
+export function mediaLimitFrom(value){
+  const text=String(value??'').trim();
+  if(!text||text==='0'||text.toLowerCase()==='none')return Number.MAX_SAFE_INTEGER;
+  const mb=Number(text);
+  if(!Number.isInteger(mb)||mb<1)throw new Error('RELAY_MEDIA_LIMIT_MB must be a whole number of megabytes, or none');
+  return mb*1024*1024;
+}
+export const MEDIA_LIMIT=mediaLimitFrom(process.env.RELAY_MEDIA_LIMIT_MB);
+export const MEDIA_LIMITED=MEDIA_LIMIT<Number.MAX_SAFE_INTEGER;
+export const MEDIA_SIZE=MEDIA_LIMITED?'up to '+Math.round(MEDIA_LIMIT/1048576)+' MB':'of any size';
+export const MEDIA_LIMIT_ERROR='Media exceeds the '+(MEDIA_LIMITED?Math.round(MEDIA_LIMIT/1048576)+' MB':'')+' attachment limit set in RELAY_MEDIA_LIMIT_MB';
+// Room the disk must keep after a download or upload, so a big file never fills it completely.
+export const DISK_RESERVE=256*1024*1024;
+// `reserved`: bytes that uploads already under way still have to write.
+export function checkDiskSpace(dir,bytes,statfs,reserved=0){
+  let free;try{const s=statfs(dir);free=Number(s.bavail)*Number(s.bsize);}catch{return;}
+  if(Number.isFinite(free)&&bytes+reserved+DISK_RESERVE>free){
+    const mb=n=>Math.max(0,Math.round(n/1048576)).toLocaleString('en-US')+' MB';
+    throw new Error('Not enough free disk space for this attachment: it needs '+mb(bytes)+' and '+mb(free)+' is free (Relay keeps '+mb(DISK_RESERVE)+' spare'+(reserved?', and uploads under way need '+mb(reserved):'')+'). Free up space and try again.');
+  }
+}
 // Tool transports carry small payloads; larger attachments remain available in full through file handles.
 export const INLINE_MEDIA_LIMIT=8*1024*1024;
 export const MEDIA_CHUNK_SIZE=1024*1024;

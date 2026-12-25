@@ -29,14 +29,14 @@ function fixture(t,options={}){
   const owner=body=>broker.handle(request('/mcp',body,{'oai-authenticated-user-email':'owner@example.test'}));
   return {db,env,catalog,broker,request,owner};
 }
-test('private relay discovery exposes all 64 real schemas and rejects unauthorized accounts',async t=>{
+test('private relay discovery exposes every real schema and rejects unauthorized accounts',async t=>{
   const {broker,request,owner,catalog,env}=fixture(t);
   assert.equal((await broker.handle(request('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'}))).status,403);
   assert.equal((await broker.handle(request('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list'},{'oai-authenticated-user-email':'someone-else@example.test'}))).status,403);
-  const result=await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json();assert.equal(result.result.tools.length,64);assert.deepEqual(result.result.tools,catalog);
+  const result=await (await owner({jsonrpc:'2.0',id:1,method:'tools/list'})).json();assert.equal(result.result.tools.length,69);assert.deepEqual(result.result.tools,catalog);
   assert.ok(result.result.tools.find(t=>t.name==='analyze_media').inputSchema.properties.mode.enum.includes('cache'));
   const claude=await broker.handle(request('/mcp',{jsonrpc:'2.0',id:2,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(claude.status,200);
-  const external=await broker.handle(request('/whatsapp/mcp',{jsonrpc:'2.0',id:3,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(external.status,200);assert.equal((await external.json()).result.tools.length,64);
+  const external=await broker.handle(request('/whatsapp/mcp',{jsonrpc:'2.0',id:3,method:'tools/list'},{'X-Relay-Client-Key':env.WA_CLIENT_KEY}));assert.equal(external.status,200);assert.equal((await external.json()).result.tools.length,69);
   assert.equal((await owner(null)).status,400);
 });
 test('Mac agent and hosted relay forward a harmless MCP call with encrypted queue records and no duplicate execution',async t=>{
@@ -177,14 +177,35 @@ test('read-only work claimed by a device that goes silent is handed to the other
   const result=await (await pending).json();assert.equal(result.result.content[0].text,'from phone');
 });
 test('a write claimed by a device that goes silent is never handed to another device',async t=>{
-  const {owner,poll,queued,db,clock}=clocked(t,{deadline:8000});const mac=randomUUID(),phone=randomUUID();
+  // Only this test moves the clock: if the waiting request advanced it too, a slow runner could use up
+  // the deadline first, stop the clock, and leave the loop below spinning until the file timed out.
+  const {owner,poll,queued,db,clock}=clocked(t,{deadline:8000,wait:()=>new Promise(r=>setTimeout(r,1))});const mac=randomUUID(),phone=randomUUID();
   await poll(mac);
   const pending=owner({jsonrpc:'2.0',id:22,method:'tools/call',params:{name:'send_message',arguments:{chat:'15550100001@s.whatsapp.net',text:'fixture'}}});
   await until(()=>queued()===1);
   assert.equal((await poll(mac)).jobs.length,1);const from=clock.now;
-  let stolen=0;while(clock.now-from<6000){await new Promise(r=>setTimeout(r,1));stolen+=(await poll(phone)).jobs.length;}
+  let stolen=0;while(clock.now-from<6000){clock.now+=250;await new Promise(r=>setTimeout(r,2));stolen+=(await poll(phone)).jobs.length;}
   assert.equal(stolen,0);assert.equal(db.raw.prepare('SELECT status FROM wa_relay_jobs').get().status,'claimed');
+  clock.now+=8000;
   const result=await (await pending).json();assert.match(result.result.content[0].text,/may have executed/);
+});
+test('idle polls write only the shared state row, which still moves every time for the standby',async t=>{
+  const {poll,owner,db,clock}=clocked(t),mac=randomUUID(),phone=randomUUID();
+  const rows=()=>db.raw.prepare('SELECT total_changes() AS n').get().n;
+  const seen=()=>db.raw.prepare('SELECT seen FROM wa_relay_state').get().seen;
+  const device=()=>db.raw.prepare('SELECT seen FROM wa_relay_devices WHERE device=?').get(mac)?.seen;
+  await poll(mac);
+  const before=rows();let last=seen();
+  for(let i=0;i<10;i++){clock.now+=3000;await poll(i%2?mac:phone);assert.ok(seen()>last,'the standby sees the primary move on every poll');last=seen();}
+  assert.equal(rows()-before,10,'one row per idle poll');assert.equal(device(),undefined);
+  // While it works on a request, the device is kept fresh on every poll, so a slow read is not taken away from it.
+  const pending=owner({jsonrpc:'2.0',id:23,method:'tools/call',params:{name:'list_chats',arguments:{}}});pending.catch(()=>{});
+  await until(()=>db.raw.prepare("SELECT COUNT(*) AS n FROM wa_relay_jobs WHERE status='queued'").get().n===1);
+  assert.equal((await poll(mac)).jobs.length,1);
+  const claimed=device();assert.ok(claimed,'recorded when it claims');
+  clock.now+=2000;await poll(mac,{capacity:0});assert.ok(device()>claimed,'and refreshed while the request is running');
+  assert.equal(db.raw.prepare('SELECT device FROM wa_relay_jobs').get().device,mac);
+  clock.now+=60000;await pending;
 });
 test('long polls pick up a request that arrives during the wait; old agents get an immediate answer',async t=>{
   const {owner,poll}=clocked(t);const device=randomUUID();
