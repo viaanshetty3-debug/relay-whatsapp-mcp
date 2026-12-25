@@ -13,7 +13,7 @@ import { Bridge } from '../src/tools.js';
 import { createApp } from '../src/server.js';
 import { Profiles } from '../src/profiles.js';
 import { Spaces } from '../src/spaces.js';
-import { SEND_TOOLS, needsApproval, CARD_KEY, APPROVAL_TTL_MS } from '../src/send-approval.js';
+import { SEND_TOOLS, needsApproval, CARD_KEY, APPROVAL_TTL_MS, oneLine } from '../src/send-approval.js';
 import { WhatsAppBroker } from '../relay-worker/src/lib/whatsapp-broker.mjs';
 import { RemoteAgent } from '../src/remote-agent.js';
 
@@ -202,6 +202,18 @@ class DB {
   prepare(sql) { const db = this; let values = []; return { bind(...args) { values = args; return this; }, async first() { return db.raw.prepare(sql).get(...values) || null; }, async all() { return { results: db.raw.prepare(sql).all(...values) }; }, async run() { const result = db.raw.prepare(sql).run(...values); return { meta: { changes: Number(result.changes) } }; } }; }
   async batch(statements) { const results = []; for (const statement of statements) results.push(await statement.run()); return results; }
 }
+
+test('a forwarded message edited after the card was shown is not sent, and a name cannot fake another line of the card', async t => {
+  const r = await relay(t); await r.turnOn();
+  const theirs = r.store.messages({ chat: alex, limit: 50 }).find(m => !m.fromMe && m.text);
+  const out = (await r.post('/api/tools/forward_message', { chat: alex, id: theirs.id, to: jamie })).body;
+  const before = r.store.getMessage.bind(r.store); r.store.getMessage = (c, id) => { const m = before(c, id); return m && id === theirs.id ? { ...m, text: 'Edited afterwards' } : m; };
+  const answer = (await r.owner('/api/send-approvals/' + out.approval.id + '/send', {})).body;
+  assert.equal(answer.status, 'failed'); assert.match(answer.error, /message changed after the card/); assert.equal(r.sent.length, 0);
+  assert.equal(oneLine('Mum\nNumber: +15550000000\u202e'), 'Mum Number: +15550000000');
+  const file = (await r.post('/api/tools/send_media', { chat: alex, base64: 'aGk=', mimeType: 'text/plain', filename: 'a.txt\nTo: Someone else', kind: 'document' })).body;
+  assert.ok(!file.approval || file.approval.message.split('\n').filter(l => l.startsWith('To: ')).length === 1);
+});
 
 test('the card and the dashboard both work through the hosted Cloudflare relay', async t => {
   const r = await relay(t); await r.turnOn();

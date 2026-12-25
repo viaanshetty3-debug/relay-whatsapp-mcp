@@ -25,6 +25,10 @@ export const SEND_TOOLS = new Set(['send_message', 'send_media', 'send_voice_not
 // choose_option without an option only lists the choices; it sends nothing.
 export const needsApproval = (name, args) => SEND_TOOLS.has(name) && !(name === 'choose_option' && (args?.option === undefined || args?.option === null));
 
+// Names, file names and other one-line facts come from other people or the AI. Keep each on one line and drop
+// invisible direction marks, so none of them can fake another line of the card (for example a different number).
+export const oneLine = value => String(value ?? '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\p{Cc}\u2028\u2029\s]+/gu, ' ').trim().slice(0, 200);
+
 const TITLES = {
   send_message: 'Send this message?', send_media: 'Send this file?', send_voice_note: 'Send this voice note?', send_contact: 'Send this contact card?',
   create_poll: 'Send this poll?', send_event: 'Send this event invitation?', forward_message: 'Forward this message?', schedule_message: 'Schedule this message?',
@@ -36,10 +40,10 @@ export function recipient(store, chat) {
   if (!chat) return null;
   const contacts = new Map(store.list('contacts').map(c => [c.id, c])), chats = new Map(store.list('chats').map(c => [c.id, c]));
   const lids = store.kv('lid:map') || {}, phoneJid = chat.endsWith('@lid') ? lids[chat] : chat;
-  if (chat.endsWith('@g.us')) return { chat, name: chats.get(chat)?.name || 'Unnamed group', number: 'Group chat', group: true };
+  if (chat.endsWith('@g.us')) return { chat, name: oneLine(chats.get(chat)?.name) || 'Unnamed group', number: 'Group chat', group: true };
   const c = contacts.get(chat) || (phoneJid && contacts.get(phoneJid)) || {};
   const number = phoneJid?.endsWith('@s.whatsapp.net') ? '+' + phoneJid.split('@')[0] : 'Number not known (WhatsApp hides it)';
-  return { chat, name: c.name || c.notify || c.verifiedName || chats.get(chat)?.name || 'No saved name', number, group: false };
+  return { chat, name: oneLine(c.name || c.notify || c.verifiedName || chats.get(chat)?.name) || 'No saved name', number, group: false };
 }
 
 async function fileDigest(path) {
@@ -82,13 +86,13 @@ async function describe(bridge, name, a) {
 
 export function cardText(card) {
   const r = card.to, lines = [card.title, '', 'To: ' + r.name, 'Number: ' + r.number];
-  if (card.profile) lines.push('From profile: ' + card.profile);
+  if (card.profile) lines.push('From profile: ' + oneLine(card.profile));
   if (card.show.from) lines.push('Forwarded from: ' + card.show.from.name + ' (' + card.show.from.number + ')');
-  if (card.show.when) lines.push('When: ' + card.show.when);
-  if (card.show.message) lines.push('Message being changed: ' + card.show.message);
+  if (card.show.when) lines.push('When: ' + oneLine(card.show.when));
+  if (card.show.message) lines.push('Message being changed: ' + oneLine(card.show.message));
   if (card.show.file) {
     const f = card.show.file;
-    lines.push('File: ' + f.name + ' (' + f.type + (f.bytes !== undefined ? ', ' + f.bytes.toLocaleString('en-US') + ' bytes' : '') + ')');
+    lines.push('File: ' + oneLine(f.name) + ' (' + oneLine(f.type) + (f.bytes !== undefined ? ', ' + f.bytes.toLocaleString('en-US') + ' bytes' : '') + ')');
     if (f.sha256) lines.push('File fingerprint (SHA-256): ' + f.sha256.slice(0, 16) + '…');
   }
   if (card.show.note) lines.push(card.show.note);
@@ -167,8 +171,10 @@ export class SendApprovals {
     r.state = 'sending'; r.via = via;
     try {
       const bridge = this.router.profiles.get(r.profile).bridge;
-      if (r.card.show.file?.sha256 && (await describe(bridge, r.name, { ...bridge.definitions.find(d => d.name === r.name).schema.parse(r.args), chat: r.chat })).file?.sha256 !== r.card.show.file.sha256)
-        throw new Error('The file changed after the card was shown. Nothing was sent; ask again for a new approval.');
+      // A file, or a message to forward, may have changed since the card was shown.
+      const now = await describe(bridge, r.name, { ...bridge.definitions.find(d => d.name === r.name).schema.parse(r.args), chat: r.chat });
+      if (now.file?.sha256 !== r.card.show.file?.sha256) throw new Error('The file changed after the card was shown. Nothing was sent; ask again for a new approval.');
+      if (now.text !== r.card.show.text) throw new Error('The message changed after the card was shown. Nothing was sent; ask again for a new approval.');
       const result = await bridge.call(r.name, r.args, { pass: PASS });
       return this.finish(r, 'sent', { result });
     } catch (e) { return this.finish(r, 'failed', { error: e.message }); }

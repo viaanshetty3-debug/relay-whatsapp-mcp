@@ -130,7 +130,7 @@ export class RemoteAgent {
     try{
       const token=readFileSync(resolve(this.settings.dataDir||defaultDataDir(),'owner-token'),'utf8').trim();
       const response=await this.fetch(this.local+'/api/state',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.any([this.abort.signal,AbortSignal.timeout(5000)])});
-      if(!response.ok)throw new Error('Unavailable');const state=await response.json();return {state:state.state,tools:state.tools?.length||0};
+      if(!response.ok)throw new Error('Unavailable');const state=await response.json();return {state:state.state,tools:state.tools?.length||0,...(typeof state.sendApproval==='boolean'?{sendApproval:state.sendApproval}:{})};
     }catch{return {state:'disconnected',tools:0};}
   }
   async execute(job){
@@ -155,7 +155,7 @@ export class RemoteAgent {
     if(this.updatePaused)return 0;
     this.polling=true;
     try{
-      const response=await this.remoteRequest('poll',{agent:this.settings.agentId,device:this.device,wait:LONG_POLL_MS,bridge:bridge||await this.bridgeStatus(),capacity:Math.max(0,4-this.running.size)});
+      const response=await this.remoteRequest('poll',{agent:this.settings.agentId,device:this.device,role:this.role,wait:LONG_POLL_MS,bridge:bridge||await this.bridgeStatus(),capacity:Math.max(0,4-this.running.size)});
       // An older relay ignores `wait` and answers at once; then keep the normal pause.
       this.longPoll=response.wait>0;
       for(const job of response.jobs||[]){if(this.running.has(job.id))continue;this.running.add(job.id);this.execute(job).catch(error=>{if(!this.abort.signal.aborted)this.log(error.message);}).finally(()=>this.running.delete(job.id));}

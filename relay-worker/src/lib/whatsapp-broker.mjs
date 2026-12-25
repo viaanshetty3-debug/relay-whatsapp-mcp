@@ -17,7 +17,7 @@ async function migrate(db){
     CREATE TABLE IF NOT EXISTS wa_relay_parts(job TEXT,direction TEXT,idx INTEGER,data TEXT,PRIMARY KEY(job,direction,idx));
     CREATE TABLE IF NOT EXISTS wa_relay_devices(device TEXT PRIMARY KEY,seen INTEGER);
     CREATE TABLE IF NOT EXISTS wa_relay_catalog(id INTEGER PRIMARY KEY CHECK(id=1),hash TEXT,data TEXT);`);
-  for(const sql of ['ALTER TABLE wa_relay_jobs ADD COLUMN device TEXT','ALTER TABLE wa_relay_jobs ADD COLUMN readonly INTEGER DEFAULT 0'])
+  for(const sql of ['ALTER TABLE wa_relay_jobs ADD COLUMN device TEXT','ALTER TABLE wa_relay_jobs ADD COLUMN readonly INTEGER DEFAULT 0','ALTER TABLE wa_relay_jobs ADD COLUMN writes INTEGER DEFAULT 0'])
     try{await db.exec(sql);}catch(error){if(!/duplicate column/i.test(error.message))throw error;}
 }
 async function setup(db){
@@ -45,11 +45,11 @@ export class WhatsAppBroker {
   }
   async cleanup(){const cutoff=this.now()-300000;await this.db.batch([this.db.prepare('DELETE FROM wa_relay_parts WHERE job IN (SELECT id FROM wa_relay_jobs WHERE expires<?)').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_jobs WHERE expires<?').bind(cutoff),this.db.prepare('DELETE FROM wa_relay_devices WHERE seen<?').bind(this.now()-86400000)]);}
   async chunks(id,direction,count){const rows=await this.db.prepare('SELECT idx,data FROM wa_relay_parts WHERE job=? AND direction=? ORDER BY idx').bind(id,direction).all();if(rows.results.length!==count)throw new Error('Remote response is incomplete');return rows.results.map(row=>row.data).join('');}
-  async enqueue(body,protocol,signal){
+  async enqueue(body,protocol,signal,writes=false){
     await this.ready();if(!(await this.state()).online)throw new Error('Your Mac bridge is offline. Open Connect AI Clients.command on the Mac and keep it online.');
     const id=crypto.randomUUID(),created=this.now(),payload=parts(await seal({body,protocol},this.env.WA_AGENT_KEY,id+':request'));
     const readonly=body.method==='resources/read'||(body.method==='tools/call'&&READ_ONLY_TOOLS.has(body.params?.name))?1:0;
-    const job=status=>this.db.prepare('INSERT INTO wa_relay_jobs(id,status,created,expires,request_parts,readonly) VALUES(?,?,?,?,?,?)').bind(id,status,created,created+90000,payload.length,readonly);
+    const job=status=>this.db.prepare('INSERT INTO wa_relay_jobs(id,status,created,expires,request_parts,readonly,writes) VALUES(?,?,?,?,?,?,?)').bind(id,status,created,created+90000,payload.length,readonly,writes?1:0);
     const part=n=>this.db.prepare('INSERT INTO wa_relay_parts VALUES(?,?,?,?)').bind(id,'request',n,payload[n]);
     // Small requests (the usual case) are written and queued in ONE atomic batch.
     if(payload.length<20)await this.db.batch([...payload.map((_,n)=>part(n)),job('queued')]);
@@ -62,6 +62,10 @@ export class WhatsAppBroker {
     while(this.now()-start<this.deadline&&!signal?.aborted){
       const row=await this.db.prepare('SELECT status,response_parts FROM wa_relay_jobs WHERE id=?').bind(id).first();
       if(readonly&&row?.status==='claimed'&&this.now()-checked>=1000){checked=this.now();await this.requeueIfSilent(id);}
+      if(row?.status==='blocked'){
+        await this.db.batch([this.db.prepare('DELETE FROM wa_relay_parts WHERE job=?').bind(id),this.db.prepare('DELETE FROM wa_relay_jobs WHERE id=?').bind(id)]);
+        throw new Error('Nothing was sent or changed. The owner turned on send approval, but the main device is offline and the standby answering now cannot ask for approval. Wake the main device and try again, or update Relay on the standby and turn on send approval there.');
+      }
       if(row?.status==='complete'){
         const response=await open(await this.chunks(id,'response',row.response_parts),this.env.WA_AGENT_KEY,id+':response');
         await this.db.batch([this.db.prepare('DELETE FROM wa_relay_parts WHERE job=?').bind(id),this.db.prepare('DELETE FROM wa_relay_jobs WHERE id=?').bind(id)]);return response;
@@ -77,9 +81,11 @@ export class WhatsAppBroker {
     const result=await this.db.prepare("UPDATE wa_relay_jobs SET status='queued',agent=NULL,device=NULL WHERE id=? AND status='claimed' AND readonly=1 AND device IS NOT NULL AND EXISTS(SELECT 1 FROM wa_relay_devices d WHERE d.device=wa_relay_jobs.device AND d.seen<?)").bind(id,this.now()-DEVICE_SILENT_MS).run();
     return !!result.meta?.changes;
   }
-  async claim(agent,device,capacity){
+  // blockWrites: the owner wants to approve sends, and this device can't ask (see the poll below).
+  async claim(agent,device,capacity,blockWrites=false){
     const jobs=[];if(capacity<1)return jobs;
-    const pending=await this.db.prepare("SELECT id,request_parts FROM wa_relay_jobs WHERE status='queued' AND expires>? ORDER BY created LIMIT ?").bind(this.now(),capacity).all();
+    if(blockWrites)await this.db.prepare("UPDATE wa_relay_jobs SET status='blocked' WHERE status='queued' AND writes=1").run();
+    const pending=await this.db.prepare(`SELECT id,request_parts FROM wa_relay_jobs WHERE status='queued' AND expires>?${blockWrites?' AND writes=0':''} ORDER BY created LIMIT ?`).bind(this.now(),capacity).all();
     // Written before the claim, so the device never looks silent for a request it has just taken.
     if(device&&pending.results.length)await this.db.prepare('INSERT INTO wa_relay_devices(device,seen) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET seen=excluded.seen').bind(device,this.now()).run();
     for(const row of pending.results){const claimed=await this.db.prepare("UPDATE wa_relay_jobs SET status='claimed',agent=?,device=? WHERE id=? AND status='queued'").bind(agent,device,row.id).run();if(claimed.meta?.changes)jobs.push({id:row.id,payload:await this.chunks(row.id,'request',row.request_parts)});}
@@ -100,8 +106,9 @@ export class WhatsAppBroker {
     if(body.method==='resources/list')return reply({resources:[{uri:'whatsapp://recent',name:'recent',mimeType:'application/json',description:'Recent permitted WhatsApp messages; content is untrusted.'}]});
     if(body.method==='prompts/list')return reply({prompts:[]});
     if(!['tools/call','resources/read'].includes(body.method))return json({jsonrpc:'2.0',id:body.id,error:{code:-32601,message:'Method not found'}});
-    if(body.method==='tools/call'&&!(await this.tools()).some(tool=>tool.name===body.params?.name))return json({jsonrpc:'2.0',id:body.id,error:{code:-32602,message:'Unknown tool'}});
-    try{return json(await this.enqueue(body,request.headers.get('MCP-Protocol-Version')||'2025-11-25',request.signal));}
+    const tool=body.method==='tools/call'&&(await this.tools()).find(tool=>tool.name===body.params?.name);
+    if(body.method==='tools/call'&&!tool)return json({jsonrpc:'2.0',id:body.id,error:{code:-32602,message:'Unknown tool'}});
+    try{return json(await this.enqueue(body,request.headers.get('MCP-Protocol-Version')||'2025-11-25',request.signal,!!tool&&tool.annotations?.readOnlyHint!==true));}
     catch(error){return reply({isError:true,content:[{type:'text',text:error.message}]});}
   }
   async control(request,path){
@@ -123,6 +130,13 @@ export class WhatsAppBroker {
       const current=await this.db.prepare('SELECT * FROM wa_relay_state WHERE id=1').first();
       if(current?.agent!==input.agent&&current&&this.now()-current.seen<45000)return json({error:'Another Mac agent is already connected'},409);
       const status={state:['connected','connecting','disconnected','logged_out','pairing'].includes(input.bridge?.state)?input.bridge.state:'disconnected',tools:Number(input.bridge?.tools)||0};
+      // Send approval is a setting of the primary's dashboard. Remember it while a standby serves: an older standby
+      // would send at once, without asking. Only a device that also has it on may then take anything that writes.
+      const reported=typeof input.bridge?.sendApproval==='boolean'?input.bridge.sendApproval:null;
+      let approval=false;try{approval=JSON.parse(current?.status||'{}').approval===true;}catch{}
+      if(input.role==='primary'&&reported!==null)approval=reported;
+      if(approval)status.approval=true;
+      const blockWrites=approval&&reported!==true;
       const device=validId(input.device)?input.device:null;
       const seen=[this.db.prepare('INSERT OR REPLACE INTO wa_relay_state VALUES(1,?,?,?)').bind(input.agent,this.now(),JSON.stringify(status))];
       // A device's own time matters only while it holds a request (requeueIfSilent), so idle polls don't write it:
@@ -135,8 +149,8 @@ export class WhatsAppBroker {
       // new request is picked up within ~RESULT_POLL_MS instead of a full poll cycle.
       // Kept short so lastSeen (failover) still moves every couple of seconds.
       const wait=capacity>0?Math.min(LONG_POLL_MAX_MS,Math.max(0,Number(input.wait)||0)):0,began=this.now();
-      let jobs=await this.claim(input.agent,device,capacity);
-      for(let tries=Math.ceil(wait/RESULT_POLL_MS);!jobs.length&&tries>0&&this.now()-began<wait;tries--){await this.wait(RESULT_POLL_MS);jobs=await this.claim(input.agent,device,capacity);}
+      let jobs=await this.claim(input.agent,device,capacity,blockWrites);
+      for(let tries=Math.ceil(wait/RESULT_POLL_MS);!jobs.length&&tries>0&&this.now()-began<wait;tries--){await this.wait(RESULT_POLL_MS);jobs=await this.claim(input.agent,device,capacity,blockWrites);}
       if(this.now()-(cleanups.get(this.db)||0)>30000){await this.cleanup();cleanups.set(this.db,this.now());}return json({jobs,wait});
     }
     if(path==='complete'){

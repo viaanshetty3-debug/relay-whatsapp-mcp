@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 — 2026-12-26
+
+### Added
+- **Send approval (optional).** Turn it on in the dashboard under **Send approvals**, and nothing your AI sends goes out until you accept it: on a card in your AI app, or with Send on the dashboard. The card shows the name, the number and the exact text or file. Relay sends exactly that, once, the moment you accept, and only then tells the AI. Covers messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Off by default; no AI tool can approve a send or change the setting.
+- **It also holds during failover.** With approval on, the hosted relay gives a standby that can't ask you only read requests, and tells the AI that nothing was sent. Redeploy `relay-worker` to get this.
 
 ### Fixed
 - An automatic update check that fails, for example because the computer went to sleep during the download, is tried again after 15 minutes instead of 6 hours.

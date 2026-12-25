@@ -318,7 +318,9 @@ With it on, every tool that puts something in a chat waits for you: messages, fi
 - **On the dashboard:** apps that can't show a card wait for you on the Send approvals page, which has Send and Cancel buttons. If you press Send while the AI is still waiting, it is told the message was sent. If you press it later, Relay sends it then and your AI sees it in `wait_updates` (type `send_approval`).
 - Each approval works once, sends exactly what you saw, and expires after 5 minutes. A different text, file or recipient needs a new approval.
 
-Relay can't tell a person from a program that holds the owner token: anything with that token (your dashboard, the local adapter, your hosted relay's agent) counts as you, as it does for every owner setting. The AI only reaches its tools, and none of them can approve a send. Sends you make yourself on the dashboard don't need approval.
+Relay can't tell a person from a program that holds the owner token: anything with that token (your dashboard, the local adapter, your hosted relay's agent) counts as you, as it does for every owner setting. The AI only reaches its tools, and none of them can approve a send. Sends you make yourself on the dashboard don't need approval, and messages already scheduled before you turn it on still go out.
+
+If you use a standby device with a hosted relay, deploy the current `relay-worker`. While the main device is offline, a standby that is older or has send approval off can then only read; update Relay there and turn send approval on to send from it.
 
 ### Free-tier budget
 

@@ -58,7 +58,7 @@ export function createApp(source,config,{chatgpt:chatgptOptions}={}) {
   const auth=mountOAuth(app,config,spaces,accounts);
   const owner=(q,r,next)=>auth(q,r,()=>q.owner?next():r.status(403).json({error:'Owner token required'}));
   app.use('/api',owner,express.json({limit:'24mb'}));
-  app.get('/api/state',(q,r)=>{const b=pick(q),s=q.space;r.json({ ...b.wa.status(),qr:b.wa.qr,cursor:b.store.cursor(),profiles:s.profiles.list(),account:{id:s.id,email:accounts.ownerOf(s)?.email,first:s.id==='default',hasPassword:accounts.hasPassword(s)},setup:cloud.setup(s),readOnly:config.readOnly,base:config.base,remote:s.id==='default'?remoteSummary():null,localConfig:{mcpServers:{[serverName(s)]:localEntry(s)}},localApps:!config.production,tools:s.router.definitions.map(t=>({name:t.name,description:t.description,write:t.write})),allowedChats:[...config.allowed]});});
+  app.get('/api/state',(q,r)=>{const b=pick(q),s=q.space;r.json({ ...b.wa.status(),sendApproval:s.router.approvals.enabled(),qr:b.wa.qr,cursor:b.store.cursor(),profiles:s.profiles.list(),account:{id:s.id,email:accounts.ownerOf(s)?.email,first:s.id==='default',hasPassword:accounts.hasPassword(s)},setup:cloud.setup(s),readOnly:config.readOnly,base:config.base,remote:s.id==='default'?remoteSummary():null,localConfig:{mcpServers:{[serverName(s)]:localEntry(s)}},localApps:!config.production,tools:s.router.definitions.map(t=>({name:t.name,description:t.description,write:t.write})),allowedChats:[...config.allowed]});});
   app.get('/api/quick-replies', (q,r) => r.json(pick(q).store.kv('quick-replies') || []));
   app.post('/api/quick-replies', (q,r) => {
     const bridge = pick(q);
