@@ -177,13 +177,16 @@ test('read-only work claimed by a device that goes silent is handed to the other
   const result=await (await pending).json();assert.equal(result.result.content[0].text,'from phone');
 });
 test('a write claimed by a device that goes silent is never handed to another device',async t=>{
-  const {owner,poll,queued,db,clock}=clocked(t,{deadline:8000});const mac=randomUUID(),phone=randomUUID();
+  // Only this test moves the clock: if the waiting request advanced it too, a slow runner could use up
+  // the deadline first, stop the clock, and leave the loop below spinning until the file timed out.
+  const {owner,poll,queued,db,clock}=clocked(t,{deadline:8000,wait:()=>new Promise(r=>setTimeout(r,1))});const mac=randomUUID(),phone=randomUUID();
   await poll(mac);
   const pending=owner({jsonrpc:'2.0',id:22,method:'tools/call',params:{name:'send_message',arguments:{chat:'15550100001@s.whatsapp.net',text:'fixture'}}});
   await until(()=>queued()===1);
   assert.equal((await poll(mac)).jobs.length,1);const from=clock.now;
-  let stolen=0;while(clock.now-from<6000){await new Promise(r=>setTimeout(r,1));stolen+=(await poll(phone)).jobs.length;}
+  let stolen=0;while(clock.now-from<6000){clock.now+=250;await new Promise(r=>setTimeout(r,2));stolen+=(await poll(phone)).jobs.length;}
   assert.equal(stolen,0);assert.equal(db.raw.prepare('SELECT status FROM wa_relay_jobs').get().status,'claimed');
+  clock.now+=8000;
   const result=await (await pending).json();assert.match(result.result.content[0].text,/may have executed/);
 });
 test('long polls pick up a request that arrives during the wait; old agents get an immediate answer',async t=>{
