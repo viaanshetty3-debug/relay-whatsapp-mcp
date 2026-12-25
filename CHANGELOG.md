@@ -8,6 +8,7 @@
 - **It also holds during failover.** With approval on, the hosted relay gives a standby that can't ask you only read requests, and tells the AI that nothing was sent. Redeploy `relay-worker` to get this.
 
 ### Fixed
+- On Android, `phone-relay.sh stop` said it had stopped but left the bridge and the relay agent running. It now stops both, and checks.
 - An automatic update check that fails, for example because the computer went to sleep during the download, is tried again after 15 minutes instead of 6 hours.
 
 ## 2.2.1 — 2026-12-25
