@@ -37,7 +37,7 @@ function service() {
   const google = async (url, init) => {
     if (String(url).includes('oauth2.googleapis.com')) return Response.json({ access_token: 'gmail-token' });
     const mime = Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8');
-    inbox.push({ to: /To: (.*)\r/.exec(mime)[1], code: /code is (\d{6})/.exec(mime)[1] });
+    inbox.push({ to: /To: (.*)\r/.exec(mime)[1], code: /code: (\d{6})/.exec(mime)[1] });
     return Response.json({ id: '1' });
   };
   let down = false;

@@ -115,7 +115,7 @@ test('email codes go out through Gmail, with per-address limits and nothing else
 
   r = await send({ to: 'Ada@Example.com', code: '246801', purpose: 'reset' });
   assert.equal(r.status, 200);
-  assert.match(sent[0], /^From: Relay <sender@example.com>\r\nTo: ada@example.com\r\nSubject: Your Relay code: 246801/);
+  assert.match(sent[0], /^From: Relay <sender@example.com>\r\nTo: ada@example.com\r\nSubject: Your Relay verification code: 246801\r\nMIME-Version: 1.0\r\nContent-Type: multipart\/alternative/);
   assert.match(sent[0], /reset your Relay password/);
 
   // The failed attempt above counts too, so 3 more reach the hourly 5.
@@ -169,7 +169,7 @@ async function syncEnv() {
   await env.STORE.get('vault').fetch('https://store/gmail', { method: 'PUT', body: JSON.stringify({ refresh_token: 'r' }) });
   const google = async (url, init) => {
     if (String(url).includes('oauth2.googleapis.com')) return Response.json({ access_token: 't' });
-    codes.push(/code is (\d{6})/.exec(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8'))[1]);
+    codes.push(/code: (\d{6})/.exec(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString('utf8'))[1]);
     return Response.json({ id: '1' });
   };
   return { env, codes, google };
