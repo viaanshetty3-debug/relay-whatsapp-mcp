@@ -1,17 +1,19 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { majorUpdatesEnabled } from './paths.js';
 
 const packageName = 'relay-whatsapp-mcp';
 const registry = 'https://registry.npmjs.org';
 const manifest = root => JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const stableVersion = value => typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
 
-function canUpdate(current, candidate) {
+function canUpdate(current, candidate, majors = majorUpdatesEnabled()) {
   if (!stableVersion(current) || !stableVersion(candidate)) return false;
   const [major, minor, patch] = current.split('.').map(Number);
   const [nextMajor, nextMinor, nextPatch] = candidate.split('.').map(Number);
-  return major === nextMajor && (nextMinor > minor || (nextMinor === minor && nextPatch > patch));
+  if (major !== nextMajor) return majors && nextMajor > major;
+  return nextMinor > minor || (nextMinor === minor && nextPatch > patch);
 }
 
 function installedRelease(container, version) {
@@ -26,16 +28,31 @@ function installedRelease(container, version) {
   } catch { return null; }
 }
 
-export function readActiveUpdate(updateDir, baseRoot) {
+export function readActiveUpdate(updateDir, baseRoot, majors) {
   try {
     const version = readFileSync(join(updateDir, 'active-version'), 'utf8').trim();
-    if (!canUpdate(manifest(baseRoot).version, version)) return null;
+    if (!canUpdate(manifest(baseRoot).version, version, majors)) return null;
     return installedRelease(join(updateDir, version), version);
   } catch { return null; }
 }
 
+// Failed starts in a row of the saved update. One slow start (a Mac waking up, a busy disk) must not
+// throw a good update away, so the service forgets it only after several.
+const failedStarts = updateDir => join(updateDir, 'failed-starts');
+export function clearFailedStarts(updateDir) { rmSync(failedStarts(updateDir), { force: true }); }
+export function countFailedStart(updateDir, version) {
+  let count = 1;
+  try {
+    const [saved, times] = readFileSync(failedStarts(updateDir), 'utf8').trim().split(' ');
+    if (saved === version && Number(times) > 0) count = Number(times) + 1;
+  } catch {}
+  writeFileSync(failedStarts(updateDir), `${version} ${count}\n`, { mode: 0o600 });
+  return count;
+}
+
 export function rememberActiveUpdate(updateDir, version) {
   const marker = join(updateDir, 'active-version');
+  clearFailedStarts(updateDir);
   if (version === null) { rmSync(marker, { force: true }); return; }
   if (!stableVersion(version) || !installedRelease(join(updateDir, version), version)) {
     throw new Error('Cannot activate an invalid Relay update.');
@@ -89,7 +106,7 @@ function deadline(signal, millis) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-export async function stageUpdate({ currentRoot, updateDir, signal, skipVersion, fetchImpl = fetch, runInstall = installPackage }) {
+export async function stageUpdate({ currentRoot, updateDir, signal, skipVersion, majors, fetchImpl = fetch, runInstall = installPackage }) {
   const { version: current } = manifest(currentRoot);
   if (!stableVersion(current)) return null;
   const response = await fetchImpl(`${registry}/${packageName}/latest`, {
@@ -98,7 +115,7 @@ export async function stageUpdate({ currentRoot, updateDir, signal, skipVersion,
   if (!response.ok) throw new Error(`npm update check failed (HTTP ${response.status}).`);
   const { version, name } = await response.json();
   signal?.throwIfAborted();
-  if (name !== packageName || version === skipVersion || !canUpdate(current, version)) return null;
+  if (name !== packageName || version === skipVersion || !canUpdate(current, version, majors)) return null;
 
   const destination = join(updateDir, version);
   const staged = installedRelease(destination, version);

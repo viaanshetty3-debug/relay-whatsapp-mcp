@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readActiveUpdate, rememberActiveUpdate, stageUpdate } from '../src/managed-updates.js';
+import { countFailedStart, readActiveUpdate, rememberActiveUpdate, stageUpdate } from '../src/managed-updates.js';
 
 const name = 'relay-whatsapp-mcp';
 const release = version => async () => Response.json({ name, version });
@@ -63,6 +63,26 @@ test('does not stage older, incompatible, prerelease, or previously failed versi
     }), null);
   }
   assert.equal(existsSync(options.updateDir), false);
+});
+
+test('moves to a new major version only when that is switched on, and never backwards', async t => {
+  const options = fixture(t);
+  const staged = await stageUpdate({ ...options, majors: true, fetchImpl: release('2.0.0'), runInstall: input => writePackage(input) });
+  assert.equal(staged.version, '2.0.0');
+  rememberActiveUpdate(options.updateDir, '2.0.0');
+  assert.deepEqual(readActiveUpdate(options.updateDir, options.currentRoot, true), staged);
+  assert.equal(readActiveUpdate(options.updateDir, options.currentRoot, false), null);
+  assert.equal(await stageUpdate({ ...options, majors: true, fetchImpl: release('0.9.9'), runInstall: () => assert.fail('older major') }), null);
+});
+
+test('counts failed starts in a row for one version, and starts over when an update is chosen', async t => {
+  const options = fixture(t);
+  await stageUpdate({ ...options, fetchImpl: release('1.6.0'), runInstall: input => writePackage(input) });
+  assert.equal(countFailedStart(options.updateDir, '1.6.0'), 1);
+  assert.equal(countFailedStart(options.updateDir, '1.6.0'), 2);
+  assert.equal(countFailedStart(options.updateDir, '1.7.0'), 1);
+  rememberActiveUpdate(options.updateDir, '1.6.0');
+  assert.equal(countFailedStart(options.updateDir, '1.6.0'), 1);
 });
 
 test('cleans up failed and incompatible installs without publishing them', async t => {

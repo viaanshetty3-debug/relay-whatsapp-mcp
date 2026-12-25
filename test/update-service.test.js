@@ -14,7 +14,7 @@ const resumeProfiles = [['default', 'main']];
 const service = new URL('../scripts/relay-service.mjs', import.meta.url);
 const watchdog = new URL('../scripts/child-watchdog.mjs', import.meta.url);
 
-function fakeRelease(root, version, { fail = false } = {}) {
+function fakeRelease(root, version, { fail = false, slowFile } = {}) {
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: packageName, version, type: 'module', relayUpdateProtocol: 1 }));
   writeFileSync(join(root, 'src', 'remote-agent.js'), '');
@@ -32,6 +32,8 @@ function fakeRelease(root, version, { fail = false } = {}) {
     }
     record('starting');
     if (${fail}) process.exit(1);
+    const hang = ${JSON.stringify(slowFile ?? null)};
+    if (hang && existsSync(hang)) await new Promise(() => setInterval(() => {}, 1000)); // never gets ready
     process.send({ type: 'relay-ready' });
     setInterval(() => {}, 1000);
     process.on('message', message => {
@@ -49,7 +51,7 @@ function fakeRelease(root, version, { fail = false } = {}) {
   `);
 }
 
-function fixture(t, { busy = false, badUpdate = false } = {}) {
+function fixture(t, { busy = false, badUpdate = false, saved = false, startTimeout = 10000 } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'relay-service-update-'));
   const baseRoot = join(home, 'base');
   const dataDir = join(home, 'data');
@@ -57,10 +59,12 @@ function fixture(t, { busy = false, badUpdate = false } = {}) {
   const candidate = { version: nextVersion, root: join(updateDir, nextVersion, 'node_modules', packageName) };
   const activeVersion = join(updateDir, 'active-version');
   const busyFile = join(home, 'busy');
+  const slowFile = join(home, 'slow');
   const eventsFile = join(home, 'events.jsonl');
   const harness = join(home, 'harness.mjs');
   fakeRelease(baseRoot, currentVersion);
-  fakeRelease(candidate.root, candidate.version, { fail: badUpdate });
+  fakeRelease(candidate.root, candidate.version, { fail: badUpdate, slowFile });
+  if (saved) writeFileSync(activeVersion, nextVersion + '\n');
   mkdirSync(join(baseRoot, 'scripts'));
   copyFileSync(watchdog, join(baseRoot, 'scripts', 'child-watchdog.mjs'));
   if (busy) writeFileSync(busyFile, '');
@@ -79,7 +83,7 @@ function fixture(t, { busy = false, badUpdate = false } = {}) {
       stage: ({ currentRoot, skipVersion }) => {
         appendFileSync(process.env.FIXTURE_EVENTS, JSON.stringify({ event: 'check', skipVersion }) + '\\n');
         if (currentRoot !== candidate.root && skipVersion !== candidate.version) return candidate;
-      }, initialWait: 150, checkInterval: 200, retryInterval: 100,
+      }, initialWait: 150, checkInterval: 200, retryInterval: 100, startTimeout: ${startTimeout},
     });
   `);
 
@@ -125,7 +129,8 @@ function fixture(t, { busy = false, badUpdate = false } = {}) {
     }
     rmSync(home, { recursive: true, force: true });
   });
-  return { start, waitFor, dataDir, activeVersion, stopBeingBusy: () => rmSync(busyFile) };
+  return { start, waitFor, dataDir, activeVersion, stopBeingBusy: () => rmSync(busyFile),
+    beSlow: () => writeFileSync(slowFile, ''), stopBeingSlow: () => rmSync(slowFile) };
 }
 
 const started = (events, version) => events.filter(entry => entry.event === 'starting' && entry.version === version);
@@ -170,4 +175,27 @@ test('running service restores the previous release when the candidate exits bef
   assert.equal(existsSync(example.activeVersion), false);
   assert.match(runner.output(), /did not start; restoring the previous release/);
   await runner.stop();
+});
+
+test('a saved update that is only slow to start stays selected and is tried again', async t => {
+  const example = fixture(t, { saved: true, startTimeout: 1500 });
+  example.beSlow();
+  const runner = example.start();
+  await example.waitFor(entries => started(entries, currentVersion).length === 1, runner);
+  assert.equal(readFileSync(example.activeVersion, 'utf8').trim(), nextVersion, 'still selected');
+  assert.match(runner.output(), /too slow to start; using the installed release for now/);
+  example.stopBeingSlow();
+  await example.waitFor(entries => activated(entries, nextVersion).length === 1, runner);
+  assert.equal(readFileSync(example.activeVersion, 'utf8').trim(), nextVersion);
+  await runner.stop();
+});
+
+test('a saved update that keeps crashing is dropped only after three starts in a row', async t => {
+  const example = fixture(t, { saved: true, badUpdate: true });
+  for (let start = 1; start <= 3; start++) {
+    const runner = example.start();
+    await example.waitFor(entries => started(entries, currentVersion).length === start, runner);
+    await runner.stop();
+    assert.equal(existsSync(example.activeVersion), start < 3, `after start ${start}`);
+  }
 });
