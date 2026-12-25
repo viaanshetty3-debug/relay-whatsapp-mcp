@@ -6,6 +6,7 @@ import { Bridge } from './tools.js';
 import { routedDefinitions } from './profiles.js';
 import { offeredTools } from './toolsets.js';
 import { mediaToolResult } from './media.js';
+import { approvalResult } from './send-approval.js';
 import { ensureBridge } from './autolaunch.js';
 import { packageDir } from './paths.js';
 import { readFileSync } from 'node:fs';
@@ -27,9 +28,26 @@ const definitions=offeredTools(routedDefinitions(new Bridge(null,null,cfg).defin
 for(const t of definitions)server.registerTool(t.name,{description:t.description,inputSchema:t.schema,annotations:{readOnlyHint:!t.write,destructiveHint:t.destructive,idempotentHint:t.idempotent,openWorldHint:true}},async args=>{
   try{
     const response=await fetch(endpoint+'/api/tools/'+t.name,{method:'POST',headers:{Authorization:'Bearer '+bearer(),'Content-Type':'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(['read_media','download_media'].includes(t.name)?600000:60000)});
-    const body=await response.json();if(!response.ok)throw new Error(body.error || 'Bridge request failed');return mediaToolResult(t.name,body.result);
+    const body=await response.json();if(!response.ok)throw new Error(body.error || 'Bridge request failed');
+    if(body.approval)return await approve(t.name,body);
+    return mediaToolResult(t.name,body.result);
   }catch(e){return {isError:true,content:[{type:'text',text:e.message.includes('fetch failed')?await notRunning():e.message}]};}
 });
+// Send approval is on and Relay is holding this send. Show the owner the card in this AI app when it can show one;
+// Relay sends the moment they press Send, and this call returns what happened. Otherwise wait for the dashboard.
+async function approve(name,body){
+  const a=body.approval,post=(path,data,ms)=>fetch(endpoint+'/api/send-approvals/'+encodeURIComponent(a.id)+'/'+path,{method:'POST',headers:{Authorization:'Bearer '+bearer(),'Content-Type':'application/json'},body:JSON.stringify({key:a.key,...data}),signal:AbortSignal.timeout(ms)}).then(async r=>{const out=await r.json();if(!r.ok)throw new Error(out.error||'Bridge request failed');return out;});
+  let outcome;
+  if(server.server.getClientCapabilities()?.elicitation){
+    try{
+      const answer=await server.server.elicitInput({mode:'form',message:a.message,requestedSchema:{type:'object',properties:{}}},{timeout:Math.max(1000,Date.parse(a.expiresAt)-Date.now())});
+      outcome=await post('card',{action:answer?.action==='accept'?'accept':'cancel'},60000);
+    }catch{outcome=null;} // the card couldn't be shown or answered: the dashboard still can
+  }
+  if(!outcome)outcome=await post('wait',{ms:40000},50000);
+  if(outcome.status==='awaiting_approval')return {content:[{type:'text',text:JSON.stringify(body.result)}]};
+  return approvalResult(outcome,r=>mediaToolResult(name,r));
+}
 async function notRunning(){
   const started=await launch();
   if(started==='started'||started==='starting')return `Relay is starting in the background. If you haven't linked WhatsApp yet, open ${cfg.base} to sign in and scan the QR code, then ask again.`;

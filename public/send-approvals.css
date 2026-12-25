@@ -1,0 +1,10 @@
+.approval-switch{display:flex;gap:10px;align-items:center;font-weight:650}
+.approval-list{display:grid;gap:14px}
+.approval-item{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px}
+.approval-item h3{font-size:1.1rem;margin:0}
+.approval-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0}
+.approval-facts dt{color:#526b61}
+.approval-facts dd{margin:0;overflow-wrap:anywhere}
+.approval-text{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f8f6;border-radius:8px;padding:10px 12px;margin:0;font:inherit}
+.approval-actions{display:flex;gap:10px}
+.approval-expiry{color:#526b61;font-size:.875rem}

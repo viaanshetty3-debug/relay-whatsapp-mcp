@@ -10,6 +10,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { SendApprovals, needsApproval, OWNER, PASS } from './send-approval.js';
 import { z } from 'zod';
 import { openVault } from './vault.js';
 import { Store } from './store.js';
@@ -152,14 +153,23 @@ export class ProfileRouter {
     this.profiles = profiles;
     this.activeCalls = 0;
     this.definitions = routedDefinitions(profiles.main.bridge.definitions);
+    // Send approval (src/send-approval.js): an owner-only dashboard setting, off unless the owner turns it on.
+    this.approvals = new SendApprovals(this);
+    for (const p of profiles.all?.() || [profiles.main]) if (p?.bridge) p.bridge.sendGate = () => this.approvals.enabled();
   }
-  async call(name, args = {}, fallbackProfile) {
+  // ctx.owner === OWNER only for the owner's own dashboard. Every other caller is treated as an AI: with send approval
+  // on, a sending tool returns an ApprovalNeeded instead of sending, and each profile's Bridge refuses it as well.
+  async call(name, args = {}, fallbackProfile, ctx = {}) {
     if (name === 'list_profiles') return this.profiles.list();
     if (!this.definitions.some(d => d.name === name)) throw new Error('Unknown tool');
     const { profile, ...rest } = args && typeof args === 'object' ? args : {};
     if (profile !== undefined && typeof profile !== 'string') throw new Error('profile must be a profile id or name');
+    const target = this.profiles.get(profile ?? fallbackProfile);
+    target.bridge.sendGate = () => this.approvals.enabled();
+    const owner = ctx.owner === OWNER;
+    if (!owner && needsApproval(name, rest) && this.approvals.enabled()) return this.approvals.request(name, rest, target.id);
     this.activeCalls++;
-    try { return await this.profiles.get(profile ?? fallbackProfile).bridge.call(name, rest); }
+    try { return await target.bridge.call(name, rest, owner ? { pass: PASS } : {}); }
     finally { this.activeCalls--; }
   }
 }

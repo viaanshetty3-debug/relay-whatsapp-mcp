@@ -14,7 +14,8 @@ async function api(path,body){
   const response=await fetch(withProfile(path),{method:body===undefined?'GET':'POST',headers:{...authHeaders(),...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body!==undefined?JSON.stringify(body):undefined});
   const result=await response.json();if(!response.ok){if(response.status===401)lock(false);throw new Error(result.error || 'Request failed');}return result;
 }
-const authHeaders=()=>token?{Authorization:'Bearer '+token}:{};
+// X-Relay-Client marks the owner's own dashboard: its sends need no approval (src/send-approval.js).
+const authHeaders=()=>({'X-Relay-Client':'dashboard',...(token?{Authorization:'Bearer '+token}:{})});
 const withProfile=path=>path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(profile);
 async function tool(name,args={}){return (await api('/api/tools/'+name,args)).result;}
 function guarded(fn){return (...args)=>{if(args[0]?.type==='submit')args[0].preventDefault();return Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message));};}
@@ -775,3 +776,6 @@ async function startEvents(){
 }
 // The page's security policy blocks inline onclick, so every dialog's × is handled here.
 document.addEventListener('click',e=>{const b=e.target.closest?.('.dialog-close');if(b)b.closest('dialog')?.close();});
+
+// Sends from the AI waiting for the owner's approval: a count on the Send approvals link.
+setInterval(()=>{if($('#workspace').hidden||document.hidden)return;api('/api/send-approval').then(s=>{const n=s.pending.length,badge=$('#approval-count');badge.textContent=String(n);badge.hidden=n===0;}).catch(()=>{});},5000);
