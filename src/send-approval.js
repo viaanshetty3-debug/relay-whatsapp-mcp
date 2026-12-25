@@ -1,4 +1,4 @@
-// Send approval: when the owner turns it on in the dashboard, nothing an AI asks Relay to send goes out until the
+// Send approval: on unless the owner turns it off in the dashboard. While it is on, nothing an AI asks Relay to send goes out until the
 // owner presses Send, either on a card in the AI app or on the Relay dashboard.
 //
 // The gate is in Relay, not in the AI app: a sending tool called by an AI only creates a pending approval here. The
@@ -121,7 +121,8 @@ export class SendApprovals {
     this.router = router; this.now = now; this.ttl = ttl; this.records = new Map(); this.waiters = new Map();
   }
   get store() { return this.router.profiles.main?.bridge?.store; }
-  enabled() { return this.store?.kv?.(SETTING_KEY) === true; }
+  // On unless the owner turned it off on the dashboard.
+  enabled() { return !!this.store?.kv && this.store.kv(SETTING_KEY) !== false; }
   setEnabled(on) {
     this.store.kv(SETTING_KEY, Boolean(on));
     if (!on) for (const r of this.records.values()) if (r.state === 'pending') this.finish(r, 'cancelled', { reason: 'The owner turned send approval off; ask again to send it.' });

@@ -45,18 +45,20 @@ async function relay(t, extra = {}) {
 }
 const textOf = result => JSON.parse(result.content[0].text);
 
-test('off by default: existing automations send at once, and only the owner can switch approval on', async t => {
+test('on by default: a new Relay asks before anything is sent, and only the owner can switch it off', async t => {
   const r = await relay(t);
-  assert.equal((await r.post('/api/send-approval')).body.enabled, false);
-  assert.equal(textOf((await r.mcp('send_message', { chat: alex, text: 'Plain automation' })).result).status, 'demo_submitted');
-  assert.equal(r.sent.length, 1);
+  assert.equal((await r.post('/api/send-approval')).body.enabled, true);
+  const out = await r.post('/api/tools/send_message', { chat: alex, text: 'No setup needed' });
+  assert.equal(out.body.result.status, 'awaiting_approval'); assert.equal(r.sent.length, 0);
   // The AI's adapter and the hosted relay hold the owner token but don't mark themselves as the dashboard.
-  assert.equal((await r.post('/api/send-approval', { enabled: true })).status, 403);
-  assert.equal((await r.post('/api/send-approval')).body.enabled, false);
+  assert.equal((await r.post('/api/send-approval', { enabled: false })).status, 403);
+  assert.equal((await r.post('/api/send-approval')).body.enabled, true);
   const tools = (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.tools.map(x => x.name);
   assert.ok(!tools.some(n => /approv/.test(n)), 'no AI tool can approve or change the setting');
-  await r.turnOn();
-  assert.equal((await r.post('/api/send-approval')).body.enabled, true);
+  // Turned off by the owner: automations send at once, also after a restart (the choice is stored).
+  assert.equal((await r.owner('/api/send-approval', { enabled: false })).body.enabled, false);
+  assert.equal(textOf((await r.mcp('send_message', { chat: alex, text: 'Plain automation' })).result).status, 'demo_submitted');
+  assert.equal(r.sent.length, 1); assert.equal(r.store.kv('send-approval:on'), false);
 });
 
 test('with approval on, Relay itself holds every sending tool; nothing reaches WhatsApp and the Bridge refuses a direct call', async t => {
@@ -258,7 +260,7 @@ test('the card and the dashboard both work through the hosted Cloudflare relay',
 const GPT = { 'openai/userAgent': 'ChatGPT/1', 'openai/subject': 'v1/test' };
 test('ChatGPT: the card in the chat has the key, the model never does, and without the key nothing is sent', async t => {
   const r = await relay(t), list = async () => (await r.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' })).body.result.tools;
-  assert.equal((await list()).length, 69, 'approval off: no card, no extra tool'); await r.turnOn();
+  await r.owner('/api/send-approval', { enabled: false }); assert.equal((await list()).length, 69, 'approval off: no card, no extra tool'); await r.turnOn();
   const tools = await list(); assert.equal(tools.length, 70);
   assert.deepEqual(tools.filter(x => x._meta?.ui?.resourceUri).map(x => x.name).sort(), [...SEND_TOOLS].sort());
   assert.deepEqual(tools.find(x => x.name === ANSWER_TOOL)._meta.ui.visibility, ['app']);
@@ -319,8 +321,8 @@ test('the dashboard page turns approval on and offers Send and Cancel for what i
   w.eval(readFileSync(new URL('../public/send-approvals.js', import.meta.url), 'utf8').replace(/^import .*$/mg, ''));
   const until = async fn => { for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise(x => setTimeout(x, 10)); } throw new Error('page did not settle'); };
   await until(() => d.getElementById('setting-status').textContent);
-  assert.equal(d.getElementById('approval-on').checked, false);
-  d.getElementById('approval-on').checked = true; d.getElementById('approval-on').dispatchEvent(new w.Event('change'));
+  assert.equal(d.getElementById('approval-on').checked, true, 'on without any setup');
+  for (const on of [false, true]) { d.getElementById('approval-on').checked = on; d.getElementById('approval-on').dispatchEvent(new w.Event('change')); await until(() => (on ? /On:/ : /Off:/).test(d.getElementById('setting-status').textContent)); }
   await until(() => /On:/.test(d.getElementById('setting-status').textContent));
   await r.post('/api/tools/send_message', { chat: alex, text: '<b>not html</b>' });
   d.dispatchEvent(new w.Event('visibilitychange'));

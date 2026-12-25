@@ -126,7 +126,7 @@ Incoming WhatsApp content is written by other people, so Relay treats it as **da
 - Attachment and analysis results are labelled as untrusted content.
 - Writes happen only through explicit, schema-validated tool calls. `READ_ONLY=true` turns off every outgoing action, and `ALLOWED_CHATS` limits which chats the AI can see at all.
 - Reading never sends read receipts, so an AI browsing your chats doesn't reveal that you've seen them.
-- Optional **send approval**: nothing your AI sends goes out until you press Send (see below).
+- **Send approval**, on by default: nothing your AI sends goes out until you press Send (see below).
 
 These measures reduce the risk; they can't make a language model immune to manipulation. See [SECURITY.md](SECURITY.md).
 
@@ -308,20 +308,20 @@ Menu names in ChatGPT change from time to time; if they differ, look for "connec
 
 </details>
 
-### Approve every send (optional)
+### You approve every send
 
-Turn it on in the dashboard under **Send approvals**. It's off by default, so automations you already run keep working, and only you can change it there: no AI tool can.
+This is on by default; there is nothing to set up. If you run automations that must send without you, turn it off in the dashboard under **Send approvals**. Only you can change it there: no AI tool can.
 
-With it on, every tool that puts something in a chat waits for you: messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Relay itself holds the send, so it can't go out any other way.
+Every tool that puts something in a chat waits for you: messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Relay itself holds the send, so it can't go out any other way.
 
 - **In your AI app:** Relay asks the app to show you a card with the person or group's name, their number and the exact text or file (name, type, size and fingerprint). The app draws the buttons (often Accept and Decline): accepting sends it at once, and only then does your AI hear that it went. This works in local apps (Claude Desktop, Claude Code, Cursor and others that show MCP elicitation cards) and in apps on MCP protocol 2026-07-28, directly or through the hosted relay.
-- **In ChatGPT:** Relay draws the card in the chat, with Send and Cancel. Turn send approval on first, then press **Refresh** on Relay in ChatGPT's plugin settings and start a new chat, so ChatGPT learns about the card.
+- **In ChatGPT:** Relay draws the card in the chat, with Send and Cancel. If you connected ChatGPT before Relay 2.3.0, press **Refresh** on Relay in ChatGPT's plugin settings once and start a new chat, so ChatGPT learns about the card.
 - **On the dashboard:** apps that can't show a card wait for you on the Send approvals page, which has Send and Cancel buttons. If you press Send while the AI is still waiting, it is told the message was sent. If you press it later, Relay sends it then and your AI sees it in `wait_updates` (type `send_approval`).
 - Each approval works once, sends exactly what you saw, and expires after 5 minutes. A different text, file or recipient needs a new approval.
 
-Relay can't tell a person from a program that holds the owner token: anything with that token (your dashboard, the local adapter, your hosted relay's agent) counts as you, as it does for every owner setting. The AI only reaches its tools, and none of them can approve a send. Sends you make yourself on the dashboard don't need approval, and messages already scheduled before you turn it on still go out.
+Relay can't tell a person from a program that holds the owner token: anything with that token (your dashboard, the local adapter, your hosted relay's agent) counts as you, as it does for every owner setting. The AI only reaches its tools, and none of them can approve a send. Sends you make yourself on the dashboard don't need approval, and messages scheduled before you updated to 2.3.0 still go out.
 
-If you use a standby device with a hosted relay, deploy the current `relay-worker`. While the main device is offline, a standby that is older or has send approval off can then only read; update Relay there and turn send approval on to send from it.
+If you use a standby device with a hosted relay, deploy the current `relay-worker`. While the main device is offline, a standby older than 2.3.0, or one where you turned send approval off, can then only read.
 
 ### Free-tier budget
 

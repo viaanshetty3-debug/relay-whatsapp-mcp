@@ -153,7 +153,7 @@ export class ProfileRouter {
     this.profiles = profiles;
     this.activeCalls = 0;
     this.definitions = routedDefinitions(profiles.main.bridge.definitions);
-    // Send approval (src/send-approval.js): an owner-only dashboard setting, off unless the owner turns it on.
+    // Send approval (src/send-approval.js): on by default; only the owner can turn it off, on the dashboard.
     this.approvals = new SendApprovals(this);
     for (const p of profiles.all?.() || [profiles.main]) if (p?.bridge) p.bridge.sendGate = () => this.approvals.enabled();
   }

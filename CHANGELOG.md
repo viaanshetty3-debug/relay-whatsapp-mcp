@@ -3,8 +3,8 @@
 ## 2.3.0 — 2026-12-26
 
 ### Added
-- **Send approval (optional).** Turn it on in the dashboard under **Send approvals**, and nothing your AI sends goes out until you accept it: on a card in your AI app, or with Send on the dashboard. The card shows the name, the number and the exact text or file. Relay sends exactly that, once, the moment you accept, and only then tells the AI. Covers messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. Off by default; no AI tool can approve a send or change the setting.
-- **A Send card inside ChatGPT**, with Send and Cancel buttons, directly or through the hosted relay. After you turn send approval on, press **Refresh** on Relay in ChatGPT's plugin settings and start a new chat.
+- **You approve every send, on by default.** Nothing your AI sends goes out until you accept it: on a card in your AI app, or with Send on the dashboard. The card shows the name, the number and the exact text or file. Relay sends exactly that, once, the moment you accept, and only then tells the AI. Covers messages, files, voice notes, contacts, polls, events, forwards, scheduled messages, edits, reactions and business-message choices. No AI tool can approve a send or change the setting. **If you run automations that send without you, they now wait for you:** turn this off in the dashboard under **Send approvals** to keep them as they were.
+- **A Send card inside ChatGPT**, with Send and Cancel buttons, directly or through the hosted relay. If ChatGPT is already connected, press **Refresh** on Relay in ChatGPT's plugin settings once and start a new chat.
 - **It also holds during failover.** With approval on, the hosted relay gives a standby that can't ask you only read requests, and tells the AI that nothing was sent. Redeploy `relay-worker` to get this.
 
 ### Fixed
