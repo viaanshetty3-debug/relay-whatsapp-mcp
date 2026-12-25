@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.2 — 2026-12-25
+
+### Changed
+- **Code emails you can copy in one tap.** The sign-up and password-reset email now puts the 6-digit code in the subject and alone on its own line, with a plain-text and an HTML version, the layout Gmail and other mail apps use to offer a "Copy code" button. Sign-in itself is unchanged: the code is only for creating an account or resetting a password.
+- **Security updates:** cross-spawn 7.1.2 (critical, Windows command injection), ws 8.23.4 (high, memory exhaustion), hono 4.13.28 and parse5 (tests only). `npm audit` reports no known vulnerabilities.
+
+### Added
+- A test that fails if the Signal library ever starts printing sessions (which hold private keys) to the console again. Older versions did; the one Relay ships does not.
+- `glama.json` and a demo-mode image (`Dockerfile.glama`) so Glama can run and inspect Relay with sample chats only.
+
 ## 2.1.1 — 2026-12-22
 
 ### Changed
