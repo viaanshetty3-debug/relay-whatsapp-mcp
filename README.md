@@ -495,8 +495,6 @@ For a local setup check before starting Relay, run `npm run doctor -- --offline`
 | Auto-start doesn't start (Windows) | Task Scheduler → *WhatsApp Relay* → History, and `data\service.log`. |
 | Port 8787 in use | Set `PORT=8789` in `.env` (and re-run `npm run setup -- --print` for new configs). |
 
----
-
 ### Updating Node.js on macOS
 
 Relay requires Node.js **22.13 or newer**.
@@ -505,7 +503,6 @@ Relay requires Node.js **22.13 or newer**.
    ```sh
    node --version
    ```
-   (Verified locally on macOS: `v26.15.1`.)
 2. **Update Node.js** using whichever method you used to install it:
    - **Homebrew:**
      ```sh
@@ -515,13 +512,15 @@ Relay requires Node.js **22.13 or newer**.
    - **Installer:** download and run the current LTS `.pkg` installer from [nodejs.org](https://nodejs.org).
    - **nvm:**
      ```sh
-     nvm install --lts && nvm use --lts
+     nvm install --lts && nvm alias default 'lts/*'
      ```
 3. **Verify the update** by opening a new Terminal window and running:
    ```sh
    node --version
    ```
    Confirm the version is `v22.13.0` or higher.
+
+---
 
 ## Project layout
 
