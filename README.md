@@ -497,6 +497,32 @@ For a local setup check before starting Relay, run `npm run doctor -- --offline`
 
 ---
 
+### Updating Node.js on macOS
+
+Relay requires Node.js **22.13 or newer**.
+
+1. **Check your current version** in Terminal:
+   ```sh
+   node --version
+   ```
+   (Verified locally on macOS: `v26.15.1`.)
+2. **Update Node.js** using whichever method you used to install it:
+   - **Homebrew:**
+     ```sh
+     brew update && brew upgrade node
+     ```
+     *(If Node is not installed via Homebrew yet, run `brew install node`.)*
+   - **Installer:** download and run the current LTS `.pkg` installer from [nodejs.org](https://nodejs.org).
+   - **nvm:**
+     ```sh
+     nvm install --lts && nvm use --lts
+     ```
+3. **Verify the update** by opening a new Terminal window and running:
+   ```sh
+   node --version
+   ```
+   Confirm the version is `v22.13.0` or higher.
+
 ## Project layout
 
 ```
