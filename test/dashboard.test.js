@@ -26,6 +26,7 @@ test('dashboard logs in, renders chats, sends and edits, saves drafts, schedules
   t.after(async()=>{d.querySelector('#logout').click();await sleep(20);w.close();server.closeAllConnections();await new Promise(r=>server.close(r));store.close();});
   w.eval(readFileSync(new URL('../public/app.js',import.meta.url),'utf8'));
   const $=s=>d.querySelector(s),click=s=>$(s).click();
+  for(const id of ['#verify-code','#reset-code','#sync-code'])for(const pasted of ['048 213','048-213',' 048213 ','code 048213']){$(id).value=pasted;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));assert.equal($(id).value,'048213',id+' should keep only digits from '+JSON.stringify(pasted));}
   $('#token').value=config.token;$('#login-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   await until(()=>!$('#workspace').hidden && d.querySelectorAll('.chat-item').length===3,'Login failed');
   click('.chat-item');await until(()=>d.querySelectorAll('.message').length===3,'Chat failed to render');

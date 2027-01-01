@@ -1,5 +1,7 @@
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
+// Code boxes keep only digits, so pasting '048 213' or '048-213' works.
+for(const id of ['#verify-code','#reset-code','#sync-code'])$(id).addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'');});
 let profile=(()=>{try{return localStorage.getItem('relay-profile')||'main';}catch{return 'main';}})();
 let chatgptState=null,chatgptSeen=new Set(); // Connect ChatGPT (declared early: lock() clears it)
 const byId=new Map();let selecting=null;let token=sessionStorage.getItem('relay-token') || '',state={},chats=[],selected=null,replyTo=null,editing=null,unread=false,view='inbox',events=[],streamAbort,refreshTimer,pageSize=100;
