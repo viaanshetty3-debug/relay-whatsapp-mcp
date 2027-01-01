@@ -48,6 +48,7 @@
 - [Verified end to end](#verified-end-to-end)
 - [Limits and honest caveats](#limits-and-honest-caveats)
 - [Relay on Glama](#relay-on-glama)
+- [Contributors](#contributors)
 - [License](#license)
 
 ## Quickstart with npx
@@ -591,6 +592,14 @@ Linux (systemd) and Windows (Task Scheduler) auto-start are installed and checke
 ## Relay on Glama
 
 Relay is listed on [Glama](https://glama.ai/mcp/servers/viaanshetty3-debug/relay-whatsapp-mcp). There you can browse its tools and quality score, and try it in the browser with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
+
+## Contributors
+
+Thanks to everyone who has helped build Relay! New here? Pick a [good first issue](https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/labels/good%20first%20issue) and read [CONTRIBUTING.md](CONTRIBUTING.md). Once your pull request is merged, your picture appears here.
+
+<a href="https://github.com/viaanshetty3-debug/relay-whatsapp-mcp/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=viaanshetty3-debug/relay-whatsapp-mcp" alt="Pictures of Relay's contributors" />
+</a>
 
 ## License
 
