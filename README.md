@@ -35,6 +35,21 @@
 
 **[💬 Ask Relay AI (Free Live Assistant)](https://relay-docs-ai.viaan-mcp.workers.dev)**: a help page with a searchable troubleshooting guide and an AI chat sidebar for questions about setup, failover, the tools or security. It's free, with no login or key, and each visitor's chat stays private in their own browser. Answers come from these docs via Google Gemini and can be wrong. If Gemini isn't available, it answers from a docs search instead.
 
+## Contents
+
+- [Quickstart with npx](#quickstart-with-npx)
+- [Why Relay](#why-relay)
+- [5-minute quickstart](#5-minute-quickstart)
+- [Tool reference](#tool-reference)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Project layout](#project-layout)
+- [Development](#development)
+- [Verified end to end](#verified-end-to-end)
+- [Limits and honest caveats](#limits-and-honest-caveats)
+- [Relay on Glama](#relay-on-glama)
+- [License](#license)
+
 ## Quickstart with npx
 
 Use [Node.js 22.13 or later](https://nodejs.org). On its first run, `npx` may download Relay.
