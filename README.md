@@ -536,6 +536,15 @@ Relay requires Node.js **22.13 or newer**.
    ```
    Confirm the version is `v22.13.0` or higher.
 
+### Updating Node.js on Windows
+
+1. In PowerShell, run `node --version`. If it reports `v22.13.0` or newer, you can skip the update.
+2. Use the same method you used to install Node.js:
+   - **Windows installer:** Download the current LTS Windows installer from [nodejs.org](https://nodejs.org/), run it and follow the prompts.
+   - **WinGet:** Run `winget list --name Node.js` to find the installed package ID. For the LTS package, run `winget upgrade --id OpenJS.NodeJS.LTS --exact`. For the standard package, use `OpenJS.NodeJS` instead.
+   - **nvm-windows:** In an administrator PowerShell window, run `nvm install lts`, then `nvm list`. Run `nvm use VERSION`, replacing `VERSION` with the exact number you just installed.
+3. Close PowerShell, open a new window and run `node --version` again. Confirm it reports `v22.13.0` or newer.
+
 ---
 
 ## Project layout
