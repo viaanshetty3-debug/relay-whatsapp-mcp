@@ -56,6 +56,18 @@ test('apply through the CLI: 1.19.0 becomes 1.19.1, never 1.20.0 or 2.0.0', () =
   } finally { box.done(); }
 });
 
+test('apply through the CLI: notes under Unreleased move under the new version', () => {
+  const box = sandbox('1.16.0');
+  try {
+    writeFileSync(join(box.dir, 'CHANGELOG.md'), '# Changelog\n\n## Unreleased\n\n### Fixed\n- A fix someone merged.\n\n## 1.16.0 — 2026-12-15\n');
+    const result = box.run();
+    assert.equal(result.status, 0, result.stderr);
+    const log = box.read('CHANGELOG.md');
+    assert.match(log, /^# Changelog\n\n## 1\.16\.1 — .*\n\n### Changed\n- \*\*WhatsApp library updated:\*\*.*\n\n### Fixed\n- A fix someone merged\.\n\n## 1\.16\.0 /);
+    assert.doesNotMatch(log, /Unreleased|nothing else changed/);
+  } finally { box.done(); }
+});
+
 test('apply through the CLI: an odd Relay version is refused and nothing is written', () => {
   const box = sandbox('1.19.0-rc1');
   try {

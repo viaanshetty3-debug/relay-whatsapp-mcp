@@ -43,7 +43,7 @@ export function check(current, index, schedule, { today = new Date().toISOString
 
 export function apply(result) {
   const text = result.changes.map(c => c.from ? `${c.from} → ${c.to}` : c.to).join(', ');
-  const relay = bumpRelay(`- **Node.js updated:** ${text}. Builds, tests and releases now use ${result.default} by default, and Relay recommends it when it finds an older one. Released automatically after all tests passed; nothing else changed.`);
+  const relay = bumpRelay(`- **Node.js updated:** ${text}. Builds, tests and releases now use ${result.default} by default, and Relay recommends it when it finds an older one. Released automatically after all tests passed.`);
   writeFileSync(FILE, JSON.stringify(result.versions, null, 2) + '\n');
   writeFileSync(resolve(ROOT, '.node-version'), result.default + '\n');
   for (const file of ['Dockerfile', 'Dockerfile.glama'].map(f => resolve(ROOT, f))) writeFileSync(file, readFileSync(file, 'utf8').replace(/^FROM node:\d+-/gm, `FROM node:${result.default.split('.')[0]}-`));

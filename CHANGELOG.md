@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Show and Hide on the dashboard's password boxes**, so you can check what you typed. Owner token boxes stay hidden.
+
+### Fixed
+- **A pasted 6-digit code can have spaces or dashes**, in the email check, password reset and sync code boxes.
+- The dashboard's symbol-only buttons (new conversation, attach a file, cancel reply) now have names that screen readers can say.
+
 ## 2.3.0 — 2026-12-30
 
 ### Added

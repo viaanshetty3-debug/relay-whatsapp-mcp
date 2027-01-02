@@ -56,7 +56,7 @@ export function check(current, latest) {
 
 export function apply(version, { today = new Date().toISOString().slice(0, 10) } = {}) {
   const before = readJson('package.json').dependencies[PKG];
-  const relay = bumpRelay(`- **WhatsApp library updated:** Baileys ${before} → ${version}. Released automatically after all tests passed; nothing else changed.`, { today });
+  const relay = bumpRelay(`- **WhatsApp library updated:** Baileys ${before} → ${version}. Released automatically after all tests passed.`, { today });
   const pkg = readJson('package.json');
   pkg.dependencies[PKG] = version;
   writeJson('package.json', pkg);
@@ -76,7 +76,9 @@ export function bumpRelay(entry, { today = new Date().toISOString().slice(0, 10)
   for (const p of server.packages || []) if (p.identifier === pkg.name || p.version) p.version = relay;
   writeJson('server.json', server);
   const log = readFileSync(resolve(ROOT, 'CHANGELOG.md'), 'utf8');
-  writeFileSync(resolve(ROOT, 'CHANGELOG.md'), log.replace(/^(# Changelog\n\n)/, (_, title) => `${title}## ${relay} — ${today}\n\n### Changed\n${entry}\n\n`));
+  // Notes people wrote under "## Unreleased" ship with this release, so its heading takes that one's place.
+  const section = `## ${relay} — ${today}\n\n### Changed\n${entry}\n\n`, unreleased = /^## Unreleased\n\n/m;
+  writeFileSync(resolve(ROOT, 'CHANGELOG.md'), unreleased.test(log) ? log.replace(unreleased, () => section) : log.replace(/^(# Changelog\n\n)/, (_, title) => title + section));
   return relay;
 }
 
