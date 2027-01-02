@@ -268,7 +268,7 @@ function addPasswordToggle(input){
   button.addEventListener('click',()=>setShown(input.type==='password'));
   if(input.form){input.form.addEventListener('submit',hide);input.form.addEventListener('reset',hide);}
 }
-for(const id of ['#signin-password','#signup-password','#signup-confirm','#reset-password','#sync-password','#remove-account-password','#unlock-passcode'])addPasswordToggle($(id));
+for(const id of ['#signin-password','#signup-password','#signup-confirm','#reset-password','#sync-password','#remove-account-password','#unlock-passcode','#unlock-confirm'])addPasswordToggle($(id));
 fillCountries();paintRules();
 if(token)openWorkspace().catch(e=>{$('#login-error').textContent=e.message;lock();});
 else showAuth().catch(e=>{$('#auth-loading').hidden=true;$('#login-error').textContent='Could not reach your bridge: '+e.message;});

@@ -147,6 +147,7 @@ test('password boxes toggle between hidden and visible and hide again on submit 
     '#sync-password',
     '#remove-account-password',
     '#unlock-passcode',
+    '#unlock-confirm',
   ];
   for (const id of passwordIds) {
     const input = d.querySelector(id);
@@ -163,6 +164,11 @@ test('password boxes toggle between hidden and visible and hide again on submit 
     assert.equal(input.type, 'password');
     assert.equal(input.parentElement.querySelector('button.password-toggle'), null);
   }
+
+  // The "Type it again" passcode toggle lives inside its label so it hides with the box.
+  const unlockConfirm = d.querySelector('#unlock-confirm');
+  const unlockConfirmToggle = unlockConfirm.parentElement.querySelector('button.password-toggle');
+  assert.ok(d.querySelector('#unlock-confirm-label').contains(unlockConfirmToggle));
 
   const signupPassword = d.querySelector('#signup-password');
   const signupToggle = signupPassword.parentElement.querySelector('button.password-toggle');
